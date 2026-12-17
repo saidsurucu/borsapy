@@ -171,6 +171,7 @@ FUND_INFO_ROW = {
     "fonUnvan": "AK PORTFOY",
     "sonFiyat": 35.21,
     "portBuyukluk": 1_500_000_000.0,
+    "payAdet": 42_601_534,
     "yatirimciSayi": 12345,
     "fonKategori": "Karma Fon",
     "gunlukGetiri": 0.42,
@@ -213,6 +214,19 @@ FUND_PROFILE_ROW = {
 
 
 class TestGetFundDetailV2:
+    @pytest.mark.parametrize(
+        "info_row, expected",
+        [(FUND_INFO_ROW, 42_601_534), ({**FUND_INFO_ROW, "payAdet": None}, 0)],
+    )
+    def test_share_count(self, info_row, expected):
+        provider = _make_provider([
+            _mock_response(_envelope([info_row])),
+            _mock_response(_envelope([FUND_RETURN_ROW])),
+            _mock_response(_envelope([FUND_PROFILE_ROW])),
+        ])
+        detail = provider.get_fund_detail("AAK")
+        assert detail["share_count"] == expected
+
     def test_includes_isin_and_kap_link(self):
         # 3 sequential API calls: fonBilgiGetir, fonGetiriBazliBilgiGetir, fonProfilBilgiGetir
         provider = _make_provider([
