@@ -29,6 +29,7 @@ from borsapy.cli.commands import (
     technical,
     viop,
 )
+from borsapy.cli.commands.research import research
 
 app = typer.Typer(
     name="borsapy",
@@ -72,6 +73,7 @@ app.command(name="quote")(quote.quote)
 app.command(name="search")(search.search)
 app.command(name="history")(history.history)
 app.command(name="screen")(screen.screen)
+app.command(name="research")(research)
 app.command(name="technical")(technical.technical)
 app.command(name="compare")(compare.compare)
 app.command(name="economic")(economic.economic)
