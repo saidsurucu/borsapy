@@ -115,6 +115,7 @@ class Fund(TechnicalMixin, TwitterMixin):
             - price: Current unit price
             - fund_size: Total fund size (TRY)
             - investor_count: Number of investors
+            - share_count: Number of outstanding fund units (0 if unavailable)
             - founder: Fund founder company
             - manager: Fund manager company
             - fund_type: Fund type

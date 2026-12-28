@@ -403,6 +403,7 @@ class TEFASProvider(BaseProvider):
                 "price": float(fund_info.get("sonFiyat", 0) or 0),
                 "fund_size": float(fund_info.get("portBuyukluk", 0) or 0),
                 "investor_count": int(fund_info.get("yatirimciSayi", 0) or 0),
+                "share_count": int(fund_info.get("payAdet", 0) or 0),
                 "founder": "",  # Not available in fonBilgiGetir
                 "manager": "",  # Not available in fonBilgiGetir
                 "fund_type": fund_return.get("fonTurAciklama", ""),
