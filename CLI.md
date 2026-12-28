@@ -23,11 +23,8 @@ borsapy price THYAO
 # Geçmiş veriler
 borsapy history THYAO --period 1y --output csv > thyao.csv
 
-# Teknik sinyaller
-borsapy signals THYAO
-
-# Canlı izleme
-borsapy watch THYAO GARAN ASELS
+# Teknik göstergeler
+borsapy technical THYAO
 ```
 
 ---
@@ -41,21 +38,19 @@ borsapy watch THYAO GARAN ASELS
 | `price` | Hızlı fiyat sorgulama | `borsapy price THYAO GARAN` |
 | `quote` | Detaylı kotasyon | `borsapy quote THYAO` |
 | `history` | OHLCV geçmiş verileri | `borsapy history THYAO --period 1y` |
-| `watch` | Canlı fiyat izleme | `borsapy watch THYAO --interval 0.5` |
 
 ### Teknik Analiz
 
 | Komut | Açıklama | Örnek |
 |-------|----------|-------|
 | `technical` | Teknik göstergeler | `borsapy technical THYAO` |
-| `signals` | TradingView TA sinyalleri | `borsapy signals THYAO --interval 1h` |
 
 ### Temel Analiz
 
 | Komut | Açıklama | Örnek |
 |-------|----------|-------|
 | `financials` | Mali tablolar | `borsapy financials THYAO --balance` |
-| `holders` | Hissedar bilgileri | `borsapy holders THYAO --etf` |
+| `holders` | Hissedar bilgileri | `borsapy holders THYAO` |
 | `targets` | Analist hedef fiyatları | `borsapy targets THYAO` |
 | `dividends` | Temettü geçmişi | `borsapy dividends THYAO` |
 | `splits` | Sermaye artırımları | `borsapy splits KAYSE` |
@@ -100,7 +95,7 @@ borsapy watch THYAO GARAN ASELS
 
 | Komut | Açıklama | Örnek |
 |-------|----------|-------|
-| `viop` | VİOP kontratları | `borsapy viop XU030D` |
+| `viop` | VİOP kontratları | `borsapy viop XU030` |
 
 ### Ekonomi
 
@@ -108,14 +103,6 @@ borsapy watch THYAO GARAN ASELS
 |-------|----------|-------|
 | `economic` | Ekonomik takvim | `borsapy economic --country TR` |
 | `inflation` | Enflasyon verileri | `borsapy inflation --history` |
-
-### Kimlik Doğrulama
-
-| Komut | Açıklama | Örnek |
-|-------|----------|-------|
-| `auth login` | TradingView girişi | `borsapy auth login` |
-| `auth logout` | Çıkış | `borsapy auth logout` |
-| `auth status` | Durum kontrolü | `borsapy auth status` |
 
 ---
 
@@ -169,22 +156,6 @@ borsapy history THYAO -o csv > data.csv      # CSV'ye kaydet
 
 ---
 
-### watch - Canlı İzleme
-
-```bash
-borsapy watch THYAO GARAN ASELS
-borsapy watch THYAO --interval 0.5
-borsapy watch THYAO GARAN --duration 60
-```
-
-TradingView WebSocket üzerinden canlı fiyat izleme. Ctrl+C ile durdurulur.
-
-**Seçenekler:**
-- `--interval, -i`: Güncelleme aralığı (saniye, varsayılan: 1.0)
-- `--duration, -d`: Süre (saniye, belirtilmezse sınırsız)
-
----
-
 ### technical - Teknik Göstergeler
 
 ```bash
@@ -206,25 +177,6 @@ borsapy technical USD --type fx
 - `obv` - OBV
 - `vwap` - VWAP
 - `supertrend` - Supertrend (10, 3)
-
----
-
-### signals - TradingView Sinyalleri
-
-```bash
-borsapy signals THYAO
-borsapy signals THYAO --interval 1h
-borsapy signals THYAO --all              # Tüm zaman dilimleri
-borsapy signals THYAO --detail           # Oscillator ve MA detayları
-```
-
-TradingView Scanner API'den BUY/SELL/NEUTRAL sinyalleri.
-
-**Seçenekler:**
-- `--interval, -i`: Zaman dilimi (`1m`, `5m`, `15m`, `30m`, `1h`, `2h`, `4h`, `1d`, `1W`, `1M`)
-- `--all, -a`: Tüm zaman dilimleri için sinyal
-- `--detail, -d`: Oscillator ve MA detayları
-- `--type, -t`: Varlık tipi
 
 ---
 
@@ -256,12 +208,9 @@ borsapy financials THYAO -b -q -n 8         # Son 8 çeyrek bilanço
 
 ```bash
 borsapy holders THYAO                 # Ana hissedarlar
-borsapy holders ASELS --etf           # ETF sahipleri
-borsapy holders THYAO --etf -n 10     # İlk 10 ETF
 ```
 
 **Seçenekler:**
-- `--etf, -e`: ETF sahiplerini göster
 - `--limit, -n`: Sonuç limiti (varsayılan: 20)
 
 ---
@@ -347,15 +296,10 @@ borsapy fx-rates --institutions           # Kurum listesi
 ### viop - VİOP Kontratları
 
 ```bash
-borsapy viop XU030D                   # BIST30 vadeli kontratları
+borsapy viop XU030                    # BIST30 vadeli ve opsiyonları
+borsapy viop THYAO                    # Pay vadeli ve opsiyonları
 borsapy viop XAUTRY                   # Altın vadeli
-borsapy viop XU030D --detail          # Detaylı bilgi
-borsapy viop --search gold            # VIOP sembol arama
 ```
-
-**Kontrat Formatı:** Base + Ay Kodu + Yıl (örn: `XU030DG2026`)
-
-**Ay Kodları:** F=Oca, G=Şub, H=Mar, J=Nis, K=May, M=Haz, N=Tem, Q=Ağu, U=Eyl, V=Eki, X=Kas, Z=Ara
 
 ---
 
@@ -477,38 +421,6 @@ borsapy quote THYAO -o json | jq '.last'
 
 ---
 
-## TradingView Kimlik Doğrulama
-
-TradingView verileri varsayılan olarak ~15 dakika gecikmeli. Gerçek zamanlı veri için:
-
-### Giriş Yöntemleri
-
-```bash
-# Kullanıcı adı/şifre ile
-borsapy auth login -u email@example.com -p password
-
-# Session cookie ile
-borsapy auth login -s sessionid --session-sign signature
-
-# İnteraktif (şifreyi gizli girer)
-borsapy auth login
-```
-
-### Cookie Alma
-
-1. tradingview.com'a giriş yapın
-2. Geliştirici Araçları (F12) → Application → Cookies
-3. `sessionid` ve `sessionid_sign` değerlerini kopyalayın
-
-### Durum Kontrolü
-
-```bash
-borsapy auth status
-borsapy auth logout
-```
-
----
-
 ## Varlık Tipleri
 
 Birçok komut otomatik varlık tipi algılar, ancak `--type` ile belirtilebilir:
@@ -556,7 +468,7 @@ borsapy index XU030
 borsapy economic --period today --country TR
 
 # Portföy takibi
-borsapy watch THYAO GARAN ASELS AKBNK
+borsapy price THYAO GARAN ASELS AKBNK
 
 # Fırsat tarama
 borsapy screen --template high_dividend --index XU030
@@ -598,13 +510,9 @@ borsapy --version
 # Yardım
 borsapy --help
 borsapy <komut> --help
-
-# Auth durumu
-borsapy auth status
 ```
 
 Yaygın sorunlar:
 
-- **Veri yok**: TradingView auth gerekebilir
 - **Timeout**: İnternet bağlantısı veya API erişimi
 - **Bilinmeyen sembol**: `borsapy search <query>` ile kontrol edin

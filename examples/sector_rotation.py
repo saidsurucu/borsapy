@@ -22,7 +22,7 @@ def analyze_sector_rotation(period: str = "1mo", verbose: bool = True) -> pd.Dat
         print("=" * 70)
         print()
 
-    # Ana endeksler (TradingView'da mevcut olanlar)
+    # Ana endeksler
     sector_indices = {
         'XU100': 'BIST 100',
         'XU030': 'BIST 30',

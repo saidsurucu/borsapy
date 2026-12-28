@@ -419,8 +419,7 @@ def create_replay(
     """
     Create a ReplaySession with historical data loaded automatically.
 
-    Convenience function that loads historical data from TradingView
-    and creates a ReplaySession.
+    Convenience function that loads historical data and creates a ReplaySession.
 
     Args:
         symbol: Stock symbol (e.g., "THYAO", "GARAN")

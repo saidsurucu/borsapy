@@ -9,13 +9,14 @@ Indicators can be used via:
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+import inspect
+from datetime import datetime, timedelta
+from typing import Any
 
 import numpy as np
 import pandas as pd
 
-if TYPE_CHECKING:
-    pass
+from borsapy.exceptions import InvalidIntervalError
 
 __all__ = [
     "TechnicalAnalyzer",
@@ -178,7 +179,7 @@ def calculate_rsi(
     gain = delta.where(delta > 0, 0.0)
     loss = (-delta).where(delta < 0, 0.0)
 
-    # Use Wilder's smoothing (same as TradingView)
+    # Use Wilder's smoothing (alpha = 1/period)
     # Wilder's uses alpha=1/period, NOT span=period
     avg_gain = gain.ewm(alpha=1 / period, adjust=False).mean()
     avg_loss = loss.ewm(alpha=1 / period, adjust=False).mean()
@@ -273,6 +274,16 @@ def calculate_bollinger_bands(
     )
 
 
+def _range_known(df: pd.DataFrame, period: int) -> pd.Series:
+    """Where a high/low based indicator has enough published ranges to mean anything.
+
+    Most BIST sub-indices publish a close only. Without this check the indicators below
+    turn those gaps into plausible numbers (an ADX of 0, a Stochastic of 50).
+    """
+    known = df["High"].notna() & df["Low"].notna()
+    return known.rolling(period, min_periods=1).mean() > 0.5
+
+
 def calculate_atr(df: pd.DataFrame, period: int = 14) -> pd.Series:
     """Calculate Average True Range (ATR).
 
@@ -302,10 +313,10 @@ def calculate_atr(df: pd.DataFrame, period: int = 14) -> pd.Series:
     # True Range is the maximum of the three
     tr = pd.concat([tr1, tr2, tr3], axis=1).max(axis=1)
 
-    # ATR uses Wilder's smoothing (same as TradingView)
+    # ATR uses Wilder's smoothing (alpha = 1/period)
     atr = tr.ewm(alpha=1 / period, adjust=False).mean()
 
-    return atr.rename(f"ATR_{period}")
+    return atr.where(_range_known(df, period)).rename(f"ATR_{period}")
 
 
 def calculate_stochastic(
@@ -346,7 +357,7 @@ def calculate_stochastic(
     return pd.DataFrame(
         {"Stoch_K": stoch_k, "Stoch_D": stoch_d},
         index=df.index,
-    )
+    ).where(_range_known(df, k_period))
 
 
 def calculate_obv(df: pd.DataFrame) -> pd.Series:
@@ -439,7 +450,7 @@ def calculate_adx(df: pd.DataFrame, period: int = 14) -> pd.Series:
     tr3 = abs(low - close.shift(1))
     tr = pd.concat([tr1, tr2, tr3], axis=1).max(axis=1)
 
-    # Smoothed values using Wilder's smoothing (same as TradingView)
+    # Smoothed values using Wilder's smoothing (alpha = 1/period)
     atr = tr.ewm(alpha=1 / period, adjust=False).mean()
     plus_di = 100 * (plus_dm.ewm(alpha=1 / period, adjust=False).mean() / atr)
     minus_di = 100 * (minus_dm.ewm(alpha=1 / period, adjust=False).mean() / atr)
@@ -450,7 +461,7 @@ def calculate_adx(df: pd.DataFrame, period: int = 14) -> pd.Series:
 
     adx = dx.ewm(alpha=1 / period, adjust=False).mean()
 
-    return adx.rename(f"ADX_{period}")
+    return adx.where(_range_known(df, period)).rename(f"ADX_{period}")
 
 
 def calculate_supertrend(
@@ -555,7 +566,7 @@ def calculate_supertrend(
             "Supertrend_Lower": final_lower,
         },
         index=df.index,
-    )
+    ).where(_range_known(df, atr_period))
 
 
 # =============================================================================
@@ -1094,8 +1105,35 @@ class TechnicalMixin:
         df = self.history(period=period)
         return add_indicators(df, indicators, **kwargs)
 
+    # Days of history that give a 200-bar average at each interval, within what the
+    # sources serve (1m: 7 days, 5m-30m: 59 days).
+    _INDICATOR_DAYS = {
+        "1m": 5,
+        "5m": 30,
+        "15m": 30,
+        "30m": 50,
+        "1h": 180,
+        "4h": 365,
+        "1d": 730,
+        "1wk": 1825,
+        "1mo": 3650,
+    }
+
+    def _indicator_history(self, interval: str) -> pd.DataFrame:
+        """History for a latest-value indicator at the given interval."""
+        interval = {"1W": "1wk", "1w": "1wk", "1M": "1mo"}.get(interval, interval)
+        if interval not in self._INDICATOR_DAYS:
+            raise InvalidIntervalError(interval)
+        if "interval" not in inspect.signature(self.history).parameters:
+            # Funds and portfolios only have daily values.
+            if interval != "1d":
+                raise InvalidIntervalError(interval)
+            return self.history(period="2y")
+        start = datetime.now() - timedelta(days=self._INDICATOR_DAYS[interval])
+        return self.history(interval=interval, start=start)
+
     def rsi(self, interval: str = "1d", **kwargs: Any) -> float:
-        """Get latest RSI value from TradingView.
+        """Get latest RSI value.
 
         Args:
             interval: Timeframe (1m, 5m, 15m, 30m, 1h, 4h, 1d, 1W, 1M)
@@ -1104,63 +1142,45 @@ class TechnicalMixin:
         Returns:
             Latest RSI value (0-100)
         """
-        try:
-            signals = self.ta_signals(interval=interval)
-            rsi = signals.get("oscillators", {}).get("values", {}).get("RSI")
-            return round(float(rsi), 2) if rsi is not None else np.nan
-        except (NotImplementedError, Exception):
-            # Fallback to local calculation
-            df = self.history(period="3mo")
-            if df.empty:
-                return np.nan
-            rsi_series = calculate_rsi(df, 14)
-            return round(float(rsi_series.iloc[-1]), 2)
+        df = self._indicator_history(interval)
+        if df.empty:
+            return np.nan
+        rsi_series = calculate_rsi(df, 14)
+        return round(float(rsi_series.iloc[-1]), 2)
 
     def sma(self, interval: str = "1d", sma_period: int = 20, **kwargs: Any) -> float:
-        """Get latest SMA value from TradingView.
+        """Get latest SMA value.
 
         Args:
             interval: Timeframe (1m, 5m, 15m, 30m, 1h, 4h, 1d, 1W, 1M)
-            sma_period: SMA period (5, 10, 20, 30, 50, 100, 200)
+            sma_period: SMA period
             **kwargs: Ignored (for backwards compatibility)
 
         Returns:
             Latest SMA value
         """
-        try:
-            signals = self.ta_signals(interval=interval)
-            sma = signals.get("moving_averages", {}).get("values", {}).get(f"SMA{sma_period}")
-            return round(float(sma), 2) if sma is not None else np.nan
-        except (NotImplementedError, Exception):
-            # Fallback to local calculation
-            df = self.history(period="3mo")
-            if df.empty:
-                return np.nan
-            sma_series = calculate_sma(df, sma_period)
-            return round(float(sma_series.iloc[-1]), 2)
+        df = self._indicator_history(interval)
+        if df.empty:
+            return np.nan
+        sma_series = calculate_sma(df, sma_period)
+        return round(float(sma_series.iloc[-1]), 2)
 
     def ema(self, interval: str = "1d", ema_period: int = 20, **kwargs: Any) -> float:
-        """Get latest EMA value from TradingView.
+        """Get latest EMA value.
 
         Args:
             interval: Timeframe (1m, 5m, 15m, 30m, 1h, 4h, 1d, 1W, 1M)
-            ema_period: EMA period (5, 10, 20, 30, 50, 100, 200)
+            ema_period: EMA period
             **kwargs: Ignored (for backwards compatibility)
 
         Returns:
             Latest EMA value
         """
-        try:
-            signals = self.ta_signals(interval=interval)
-            ema = signals.get("moving_averages", {}).get("values", {}).get(f"EMA{ema_period}")
-            return round(float(ema), 2) if ema is not None else np.nan
-        except (NotImplementedError, Exception):
-            # Fallback to local calculation
-            df = self.history(period="3mo")
-            if df.empty:
-                return np.nan
-            ema_series = calculate_ema(df, ema_period)
-            return round(float(ema_series.iloc[-1]), 2)
+        df = self._indicator_history(interval)
+        if df.empty:
+            return np.nan
+        ema_series = calculate_ema(df, ema_period)
+        return round(float(ema_series.iloc[-1]), 2)
 
     def tilson_t3(
         self, period: str = "3mo", t3_period: int = 5, vfactor: float = 0.7
@@ -1168,9 +1188,6 @@ class TechnicalMixin:
         """Get latest Tilson T3 value.
 
         T3 is a triple-smoothed EMA that reduces lag while maintaining smoothness.
-
-        Note: This indicator uses local calculation as it's not available
-        in TradingView Scanner API.
 
         Args:
             period: History period to fetch (default "3mo")
@@ -1192,7 +1209,7 @@ class TechnicalMixin:
         return round(float(t3_series.iloc[-1]), 2)
 
     def macd(self, interval: str = "1d", **kwargs: Any) -> dict[str, float]:
-        """Get latest MACD values from TradingView.
+        """Get latest MACD values.
 
         Args:
             interval: Timeframe (1m, 5m, 15m, 30m, 1h, 4h, 1d, 1W, 1M)
@@ -1201,32 +1218,18 @@ class TechnicalMixin:
         Returns:
             Dictionary with 'macd', 'signal', 'histogram' keys
         """
-        try:
-            signals = self.ta_signals(interval=interval)
-            osc_values = signals.get("oscillators", {}).get("values", {})
-            macd = osc_values.get("MACD.macd")
-            signal = osc_values.get("MACD.signal")
-            if macd is not None and signal is not None:
-                return {
-                    "macd": round(float(macd), 4),
-                    "signal": round(float(signal), 4),
-                    "histogram": round(float(macd - signal), 4),
-                }
+        df = self._indicator_history(interval)
+        if df.empty:
             return {"macd": np.nan, "signal": np.nan, "histogram": np.nan}
-        except (NotImplementedError, Exception):
-            # Fallback to local calculation
-            df = self.history(period="3mo")
-            if df.empty:
-                return {"macd": np.nan, "signal": np.nan, "histogram": np.nan}
-            macd_df = calculate_macd(df, 12, 26, 9)
-            return {
-                "macd": round(float(macd_df["MACD"].iloc[-1]), 4),
-                "signal": round(float(macd_df["Signal"].iloc[-1]), 4),
-                "histogram": round(float(macd_df["Histogram"].iloc[-1]), 4),
-            }
+        macd_df = calculate_macd(df, 12, 26, 9)
+        return {
+            "macd": round(float(macd_df["MACD"].iloc[-1]), 4),
+            "signal": round(float(macd_df["Signal"].iloc[-1]), 4),
+            "histogram": round(float(macd_df["Histogram"].iloc[-1]), 4),
+        }
 
     def bollinger_bands(self, interval: str = "1d", **kwargs: Any) -> dict[str, float]:
-        """Get latest Bollinger Bands values from TradingView.
+        """Get latest Bollinger Bands values.
 
         Args:
             interval: Timeframe (1m, 5m, 15m, 30m, 1h, 4h, 1d, 1W, 1M)
@@ -1235,33 +1238,18 @@ class TechnicalMixin:
         Returns:
             Dictionary with 'upper', 'middle', 'lower' keys
         """
-        try:
-            signals = self.ta_signals(interval=interval)
-            ma_values = signals.get("moving_averages", {}).get("values", {})
-            upper = ma_values.get("BB.upper")
-            lower = ma_values.get("BB.lower")
-            middle = ma_values.get("BB.middle")
-            if upper is not None and lower is not None:
-                return {
-                    "upper": round(float(upper), 2),
-                    "middle": round(float(middle), 2) if middle else round((upper + lower) / 2, 2),
-                    "lower": round(float(lower), 2),
-                }
+        df = self._indicator_history(interval)
+        if df.empty:
             return {"upper": np.nan, "middle": np.nan, "lower": np.nan}
-        except (NotImplementedError, Exception):
-            # Fallback to local calculation
-            df = self.history(period="3mo")
-            if df.empty:
-                return {"upper": np.nan, "middle": np.nan, "lower": np.nan}
-            bb_df = calculate_bollinger_bands(df, 20, 2.0)
-            return {
-                "upper": round(float(bb_df["BB_Upper"].iloc[-1]), 2),
-                "middle": round(float(bb_df["BB_Middle"].iloc[-1]), 2),
-                "lower": round(float(bb_df["BB_Lower"].iloc[-1]), 2),
-            }
+        bb_df = calculate_bollinger_bands(df, 20, 2.0)
+        return {
+            "upper": round(float(bb_df["BB_Upper"].iloc[-1]), 2),
+            "middle": round(float(bb_df["BB_Middle"].iloc[-1]), 2),
+            "lower": round(float(bb_df["BB_Lower"].iloc[-1]), 2),
+        }
 
     def atr(self, interval: str = "1d", **kwargs: Any) -> float:
-        """Get latest ATR value from TradingView.
+        """Get latest ATR value.
 
         Args:
             interval: Timeframe (1m, 5m, 15m, 30m, 1h, 4h, 1d, 1W, 1M)
@@ -1270,20 +1258,14 @@ class TechnicalMixin:
         Returns:
             Latest ATR value
         """
-        try:
-            signals = self.ta_signals(interval=interval)
-            atr = signals.get("moving_averages", {}).get("values", {}).get("ATR")
-            return round(float(atr), 4) if atr is not None else np.nan
-        except (NotImplementedError, Exception):
-            # Fallback to local calculation
-            df = self.history(period="3mo")
-            if df.empty:
-                return np.nan
-            atr_series = calculate_atr(df, 14)
-            return round(float(atr_series.iloc[-1]), 4)
+        df = self._indicator_history(interval)
+        if df.empty:
+            return np.nan
+        atr_series = calculate_atr(df, 14)
+        return round(float(atr_series.iloc[-1]), 4)
 
     def stochastic(self, interval: str = "1d", **kwargs: Any) -> dict[str, float]:
-        """Get latest Stochastic Oscillator values from TradingView.
+        """Get latest Stochastic Oscillator values.
 
         Args:
             interval: Timeframe (1m, 5m, 15m, 30m, 1h, 4h, 1d, 1W, 1M)
@@ -1292,27 +1274,14 @@ class TechnicalMixin:
         Returns:
             Dictionary with 'k' and 'd' keys (0-100 scale)
         """
-        try:
-            signals = self.ta_signals(interval=interval)
-            osc_values = signals.get("oscillators", {}).get("values", {})
-            k = osc_values.get("Stoch.K")
-            d = osc_values.get("Stoch.D")
-            if k is not None and d is not None:
-                return {
-                    "k": round(float(k), 2),
-                    "d": round(float(d), 2),
-                }
+        df = self._indicator_history(interval)
+        if df.empty:
             return {"k": np.nan, "d": np.nan}
-        except (NotImplementedError, Exception):
-            # Fallback to local calculation
-            df = self.history(period="3mo")
-            if df.empty:
-                return {"k": np.nan, "d": np.nan}
-            stoch_df = calculate_stochastic(df, 14, 3)
-            return {
-                "k": round(float(stoch_df["Stoch_K"].iloc[-1]), 2),
-                "d": round(float(stoch_df["Stoch_D"].iloc[-1]), 2),
-            }
+        stoch_df = calculate_stochastic(df, 14, 3)
+        return {
+            "k": round(float(stoch_df["Stoch_K"].iloc[-1]), 2),
+            "d": round(float(stoch_df["Stoch_D"].iloc[-1]), 2),
+        }
 
     def obv(self, period: str = "3mo") -> float:
         """Get latest OBV value.
@@ -1330,7 +1299,7 @@ class TechnicalMixin:
         return round(float(obv_series.iloc[-1]), 0)
 
     def vwap(self, interval: str = "1d", **kwargs: Any) -> float:
-        """Get latest VWAP value from TradingView.
+        """Get the VWAP of the latest session.
 
         Args:
             interval: Timeframe (1m, 5m, 15m, 30m, 1h, 4h, 1d, 1W, 1M)
@@ -1339,20 +1308,15 @@ class TechnicalMixin:
         Returns:
             Latest VWAP value
         """
-        try:
-            signals = self.ta_signals(interval=interval)
-            vwap = signals.get("moving_averages", {}).get("values", {}).get("VWAP")
-            return round(float(vwap), 2) if vwap is not None else np.nan
-        except (NotImplementedError, Exception):
-            # Fallback to local calculation
-            df = self.history(period="3mo")
-            if df.empty:
-                return np.nan
-            vwap_series = calculate_vwap(df)
-            return round(float(vwap_series.iloc[-1]), 2)
+        df = self._indicator_history(interval)
+        if df.empty:
+            return np.nan
+        session = df[df.index.normalize() == df.index[-1].normalize()]
+        vwap_series = calculate_vwap(session)
+        return round(float(vwap_series.iloc[-1]), 2)
 
     def adx(self, interval: str = "1d", **kwargs: Any) -> float:
-        """Get latest ADX value from TradingView.
+        """Get latest ADX value.
 
         Args:
             interval: Timeframe (1m, 5m, 15m, 30m, 1h, 4h, 1d, 1W, 1M)
@@ -1361,17 +1325,11 @@ class TechnicalMixin:
         Returns:
             Latest ADX value (0-100 scale)
         """
-        try:
-            signals = self.ta_signals(interval=interval)
-            adx = signals.get("oscillators", {}).get("values", {}).get("ADX")
-            return round(float(adx), 2) if adx is not None else np.nan
-        except (NotImplementedError, Exception):
-            # Fallback to local calculation
-            df = self.history(period="3mo")
-            if df.empty:
-                return np.nan
-            adx_series = calculate_adx(df, 14)
-            return round(float(adx_series.iloc[-1]), 2)
+        df = self._indicator_history(interval)
+        if df.empty:
+            return np.nan
+        adx_series = calculate_adx(df, 14)
+        return round(float(adx_series.iloc[-1]), 2)
 
     def heikin_ashi(self, period: str = "1mo") -> pd.DataFrame:
         """Get Heikin Ashi candlestick data.
@@ -1402,129 +1360,6 @@ class TechnicalMixin:
             return pd.DataFrame(columns=["HA_Open", "HA_High", "HA_Low", "HA_Close", "Volume"])
         return calculate_heikin_ashi(df)
 
-    def _get_ta_symbol_info(self) -> tuple[str, str]:
-        """Get TradingView symbol and screener for TA signals.
-
-        Must be implemented by subclasses.
-
-        Returns:
-            Tuple of (tv_symbol, screener) where:
-            - tv_symbol: Full TradingView symbol (e.g., "BIST:THYAO", "FX:USDTRY")
-            - screener: Market screener (turkey, forex, crypto, america)
-
-        Raises:
-            NotImplementedError: If TA signals are not supported for this asset
-        """
-        raise NotImplementedError(
-            f"TA signals not supported for {self.__class__.__name__}. "
-            "Subclass must implement _get_ta_symbol_info() method."
-        )
-
-    def ta_signals(self, interval: str = "1d") -> dict[str, Any]:
-        """Get TradingView technical analysis signals.
-
-        Fetches buy/sell/neutral signals from TradingView Scanner API.
-        This provides 11 oscillator indicators and up to 15 moving averages
-        with their computed signals.
-
-        Args:
-            interval: Timeframe for analysis. Valid intervals:
-                     1m, 5m, 15m, 30m, 1h, 2h, 4h, 1d, 1W, 1M
-
-        Returns:
-            Dictionary with structure:
-            {
-                "symbol": str,
-                "exchange": str,
-                "interval": str,
-                "summary": {
-                    "recommendation": str,  # STRONG_BUY, BUY, NEUTRAL, SELL, STRONG_SELL
-                    "buy": int,
-                    "sell": int,
-                    "neutral": int
-                },
-                "oscillators": {
-                    "recommendation": str,
-                    "buy": int,
-                    "sell": int,
-                    "neutral": int,
-                    "compute": {"RSI": "NEUTRAL", "MACD": "BUY", ...},
-                    "values": {"RSI": 48.95, "MACD.macd": 3.78, ...}
-                },
-                "moving_averages": {
-                    "recommendation": str,
-                    "buy": int,
-                    "sell": int,
-                    "neutral": int,
-                    "compute": {"EMA20": "BUY", "SMA50": "SELL", ...},
-                    "values": {"EMA20": 285.5, "SMA50": 278.2, ...}
-                }
-            }
-
-        Examples:
-            >>> stock = bp.Ticker("THYAO")
-            >>> signals = stock.ta_signals()
-            >>> signals['summary']['recommendation']
-            'BUY'
-            >>> signals['oscillators']['compute']['RSI']
-            'NEUTRAL'
-            >>> signals['oscillators']['values']['RSI']
-            48.95
-
-            >>> # Get hourly signals
-            >>> signals_1h = stock.ta_signals(interval="1h")
-
-        Raises:
-            NotImplementedError: If TA signals not supported for this asset
-            APIError: If TradingView API request fails
-        """
-        from borsapy._providers.tradingview_scanner import get_scanner_provider
-
-        tv_symbol, screener = self._get_ta_symbol_info()
-        return get_scanner_provider().get_ta_signals(tv_symbol, screener, interval)
-
-    def ta_signals_all_timeframes(self) -> dict[str, dict[str, Any]]:
-        """Get TradingView TA signals for all available timeframes.
-
-        Fetches signals for 9 different timeframes in a single call.
-        Useful for multi-timeframe analysis.
-
-        Returns:
-            Dictionary keyed by interval with ta_signals() result for each:
-            {
-                "1m": {...},
-                "5m": {...},
-                "15m": {...},
-                "30m": {...},
-                "1h": {...},
-                "4h": {...},
-                "1d": {...},
-                "1W": {...},
-                "1M": {...}
-            }
-
-        Examples:
-            >>> stock = bp.Ticker("THYAO")
-            >>> all_tf = stock.ta_signals_all_timeframes()
-            >>> all_tf['1d']['summary']['recommendation']
-            'BUY'
-            >>> all_tf['1h']['summary']['recommendation']
-            'STRONG_BUY'
-
-        Raises:
-            NotImplementedError: If TA signals not supported for this asset
-            APIError: If TradingView API request fails
-        """
-        intervals = ["1m", "5m", "15m", "30m", "1h", "4h", "1d", "1W", "1M"]
-        result = {}
-        for interval in intervals:
-            try:
-                result[interval] = self.ta_signals(interval)
-            except Exception as e:
-                # Include error info for failed intervals
-                result[interval] = {"error": str(e)}
-        return result
-
     def supertrend(
         self, period: str = "3mo", atr_period: int = 10, multiplier: float = 3.0
     ) -> dict[str, float]:
@@ -1533,9 +1368,6 @@ class TechnicalMixin:
         Supertrend is a trend-following indicator based on ATR.
         - Direction = 1: Bullish (price above Supertrend line)
         - Direction = -1: Bearish (price below Supertrend line)
-
-        Note: This indicator uses local calculation as it's not available
-        in TradingView Scanner API.
 
         Args:
             period: History period to fetch (default "3mo")
@@ -1566,9 +1398,10 @@ class TechnicalMixin:
                 "lower": np.nan,
             }
         st_df = calculate_supertrend(df, atr_period, multiplier)
+        direction = st_df["Supertrend_Direction"].iloc[-1]
         return {
             "value": round(float(st_df["Supertrend"].iloc[-1]), 2),
-            "direction": int(st_df["Supertrend_Direction"].iloc[-1]),
+            "direction": float(direction) if np.isnan(direction) else int(direction),
             "upper": round(float(st_df["Supertrend_Upper"].iloc[-1]), 2),
             "lower": round(float(st_df["Supertrend_Lower"].iloc[-1]), 2),
         }

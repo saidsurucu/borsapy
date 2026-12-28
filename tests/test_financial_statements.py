@@ -407,11 +407,10 @@ class TestTickerPassthrough:
         ticker = Ticker.__new__(Ticker)
         ticker._symbol = "THYAO"
         ticker._isyatirim = mock_provider
-        ticker._tradingview = None
+        ticker._prices = None
         ticker._kap = None
         ticker._hedeffiyat = None
         ticker._isin_provider = None
-        ticker._etf_provider = None
         return ticker, mock_provider
 
     def test_get_income_stmt_passes_last_n(self):

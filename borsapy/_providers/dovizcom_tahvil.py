@@ -1,5 +1,6 @@
 """Doviz.com Bond/Tahvil provider for borsapy."""
 
+import re
 from typing import Any
 
 from bs4 import BeautifulSoup
@@ -18,12 +19,8 @@ class DovizcomTahvilProvider(BaseProvider):
 
     BASE_URL = "https://www.doviz.com/tahvil"
 
-    # Maturity mapping
-    MATURITY_MAP = {
-        "2Y": ["2 Yıllık", "2 yıllık", "2-yillik"],
-        "5Y": ["5 Yıllık", "5 yıllık", "5-yillik"],
-        "10Y": ["10 Yıllık", "10 yıllık", "10-yillik"],
-    }
+    # The page lists other countries' bonds too: /tahvil/abd-10-yillik-tahvil.
+    TURKISH_BOND_URL = re.compile(r"/tahvil/tr-(\d+)-yillik-tahvil")
 
     def _parse_float(self, text: str) -> float | None:
         """Parse float from Turkish-formatted text."""
@@ -32,13 +29,6 @@ class DovizcomTahvilProvider(BaseProvider):
             return float(cleaned)
         except (ValueError, AttributeError):
             return None
-
-    def _get_maturity(self, name: str) -> str | None:
-        """Get maturity code from bond name."""
-        for maturity, patterns in self.MATURITY_MAP.items():
-            if any(p in name for p in patterns):
-                return maturity
-        return None
 
     def get_bond_yields(self) -> list[dict[str, Any]]:
         """
@@ -60,56 +50,37 @@ class DovizcomTahvilProvider(BaseProvider):
             response = self._get(self.BASE_URL)
             soup = BeautifulSoup(response.content, "html.parser")
 
-            # Find the commodities table
-            table = soup.find("table", {"id": "commodities"})
+            table = soup.find("table", id="bonds")
             if not table:
                 raise DataNotAvailableError("Bond table not found on page")
 
-            tbody = table.find("tbody")
-            if not tbody:
-                raise DataNotAvailableError("Bond data not found")
-
             bonds = []
 
-            for row in tbody.find_all("tr"):
-                try:
-                    cells = row.find_all("td")
-                    if len(cells) < 3:
-                        continue
-
-                    # Parse bond name and URL
-                    name_link = cells[0].find("a", class_="name")
-                    if not name_link:
-                        continue
-
-                    name = name_link.text.strip()
-                    url = name_link.get("href", "")
-
-                    # Parse current yield
-                    yield_text = cells[1].text.strip()
-                    yield_rate = self._parse_float(yield_text)
-
-                    # Parse change percentage
-                    change_text = cells[2].text.strip()
-                    change_pct = self._parse_float(change_text)
-
-                    # Get maturity
-                    maturity = self._get_maturity(name)
-
-                    bond_data = {
-                        "name": name,
-                        "maturity": maturity,
-                        "yield": yield_rate,
-                        "yield_decimal": yield_rate / 100 if yield_rate else None,
-                        "change": yield_rate * (change_pct / 100) if yield_rate and change_pct else None,
-                        "change_pct": change_pct,
-                        "url": url,
-                    }
-
-                    bonds.append(bond_data)
-
-                except Exception:
+            for row in table.find_all("tr"):
+                link = row.find("a", href=self.TURKISH_BOND_URL)
+                cells = row.find_all("td")
+                if link is None or len(cells) < 3:
                     continue
+
+                yield_rate = self._parse_float(cells[1].text)
+                if yield_rate is None:
+                    continue
+                change_pct = self._parse_float(cells[2].text)
+                years = self.TURKISH_BOND_URL.search(link["href"]).group(1)
+
+                bonds.append(
+                    {
+                        "name": link.get_text(strip=True),
+                        "maturity": f"{years}Y",
+                        "yield": yield_rate,
+                        "yield_decimal": yield_rate / 100,
+                        "change": (
+                            yield_rate * (change_pct / 100) if change_pct is not None else None
+                        ),
+                        "change_pct": change_pct,
+                        "url": link["href"],
+                    }
+                )
 
             if not bonds:
                 raise DataNotAvailableError("No bond data found")

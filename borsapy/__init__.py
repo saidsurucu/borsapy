@@ -59,37 +59,16 @@ Examples:
     >>> screener = bp.Screener()
     >>> screener.add_filter("dividend_yield", min=3).run()
 
-    # Real-time streaming (low-latency)
-    >>> stream = bp.TradingViewStream()
-    >>> stream.connect()
-    >>> stream.subscribe("THYAO")
-    >>> quote = stream.get_quote("THYAO")  # Instant (~1ms)
-    >>> quote['last']  # Last price
-    >>> stream.disconnect()
-
-    # Context manager
-    >>> with bp.TradingViewStream() as stream:
-    ...     stream.subscribe("THYAO")
-    ...     quote = stream.wait_for_quote("THYAO")
-    ...     print(quote['last'])
-
     # Symbol search
-    >>> bp.search("banka")  # Search all markets
+    >>> bp.search("banka")  # Stocks, indices and crypto
     >>> bp.search_bist("enerji")  # BIST only
-    >>> bp.search_crypto("BTC")  # Crypto only
+    >>> bp.search_crypto("BTC")  # BtcTurk pairs only
     >>> bp.search("THYAO", full_info=True)  # Detailed results
 
     # Heikin Ashi charts
     >>> df = stock.history(period="1y")
     >>> ha_df = bp.calculate_heikin_ashi(df)  # Returns HA_Open, HA_High, HA_Low, HA_Close
     >>> ha_df = stock.heikin_ashi(period="1y")  # Convenience method
-
-    # Chart streaming (OHLCV candles via WebSocket)
-    >>> stream = bp.TradingViewStream()
-    >>> stream.connect()
-    >>> stream.subscribe_chart("THYAO", "1m")  # 1-minute candles
-    >>> candle = stream.get_candle("THYAO", "1m")
-    >>> print(candle['close'])
 
     # Historical replay for backtesting
     >>> session = bp.create_replay("THYAO", period="1y", speed=100)
@@ -106,23 +85,7 @@ Examples:
     >>> result = bp.backtest("THYAO", rsi_strategy, period="1y", indicators=['rsi'])
     >>> print(result.summary())
     >>> print(f"Win Rate: {result.win_rate:.1f}%")
-
-    # Pine Script streaming indicators
-    >>> stream = bp.TradingViewStream()
-    >>> stream.connect()
-    >>> stream.subscribe_chart("THYAO", "1m")
-    >>> stream.add_study("THYAO", "1m", "RSI")
-    >>> stream.add_study("THYAO", "1m", "MACD")
-    >>> rsi = stream.get_study("THYAO", "1m", "RSI")
-    >>> print(rsi['value'])
 """
-
-# TradingView authentication for real-time data
-from borsapy._providers.tradingview import (
-    clear_tradingview_auth,
-    get_tradingview_auth,
-    set_tradingview_auth,
-)
 
 # Twitter/X authentication (optional, requires borsapy[twitter])
 from borsapy._providers.twitter import (
@@ -170,14 +133,8 @@ from borsapy.search import (
     search,
     search_bist,
     search_crypto,
-    search_forex,
     search_index,
-    search_viop,
-    viop_contracts,
 )
-
-# TradingView streaming for real-time updates
-from borsapy.stream import TradingViewStream, create_stream
 from borsapy.tax import withholding_tax_rate, withholding_tax_table
 from borsapy.tcmb import TCMB, policy_rate
 from borsapy.technical import (
@@ -207,7 +164,7 @@ from borsapy.ticker import Ticker
 from borsapy.twitter import search_tweets
 from borsapy.viop import VIOP
 
-__version__ = "0.12.0"
+__version__ = "0.13.0"
 __author__ = "Said Surucu"
 
 __all__ = [
@@ -228,7 +185,6 @@ __all__ = [
     "EVDSSeries",
     "EconomicCalendar",
     "Screener",
-    "TradingViewStream",
     "ReplaySession",
     # Market functions
     "companies",
@@ -236,10 +192,7 @@ __all__ = [
     "search",
     "search_bist",
     "search_crypto",
-    "search_forex",
     "search_index",
-    "search_viop",
-    "viop_contracts",
     "banks",
     "metal_institutions",
     "crypto_pairs",
@@ -310,13 +263,6 @@ __all__ = [
     "RateLimitError",
     "InvalidPeriodError",
     "InvalidIntervalError",
-    # TradingView authentication (premium)
-    "set_tradingview_auth",
-    "get_tradingview_auth",
-    "clear_tradingview_auth",
-    # TradingView streaming (real-time)
-    "TradingViewStream",
-    "create_stream",
     # Backtest engine
     "Backtest",
     "BacktestResult",

@@ -39,7 +39,6 @@ class AlertSystem:
 
     def __init__(self):
         self.alerts: list[Alert] = []
-        self.stream: bp.TradingViewStream | None = None
         self.triggered_alerts: list[Alert] = []
 
     def add_alert(
@@ -92,7 +91,7 @@ class AlertSystem:
             if alert.triggered:
                 continue
 
-            quote = self.stream.get_quote(alert.symbol)
+            quote = self.get_quote(alert.symbol)
             if quote is None:
                 continue
 
@@ -119,20 +118,14 @@ class AlertSystem:
 
         return newly_triggered
 
-    def connect(self):
-        """Stream'e bağlan."""
-        self.stream = bp.TradingViewStream()
-        self.stream.connect()
-
-        # Tüm alarm sembollerine abone ol
-        symbols = set(a.symbol for a in self.alerts)
-        for symbol in symbols:
-            self.stream.subscribe(symbol)
-
-    def disconnect(self):
-        """Bağlantıyı kapat."""
-        if self.stream:
-            self.stream.disconnect()
+    def get_quote(self, symbol: str) -> dict | None:
+        """Güncel fiyatı al (borsapy fiyatı 1 dakika önbellekte tutar)."""
+        try:
+            info = bp.Ticker(symbol).info
+            return {"last": info["last"], "change_percent": info["change_percent"]}
+        except Exception as e:
+            print(f"⚠️  {symbol} fiyatı alınamadı: {e}")
+            return None
 
     def print_status(self):
         """Alarm durumunu göster."""
@@ -144,7 +137,7 @@ class AlertSystem:
             print("   Aktif alarm yok.")
         else:
             for alert in active:
-                quote = self.stream.get_quote(alert.symbol) if self.stream else None
+                quote = self.get_quote(alert.symbol)
                 current = quote.get('last', 0) if quote else 0
 
                 type_icon = {
@@ -174,11 +167,8 @@ def run_alert_system(alerts: AlertSystem, check_interval: float = 2.0, duration:
     """Alarm sistemini çalıştır."""
 
     print("🚀 Alarm sistemi başlatılıyor...")
-    alerts.connect()
     print(f"✅ {len(alerts.alerts)} alarm aktif")
     print()
-
-    time.sleep(3)  # İlk verilerin gelmesini bekle
 
     start_time = time.time()
 
@@ -225,9 +215,6 @@ def run_alert_system(alerts: AlertSystem, check_interval: float = 2.0, duration:
         print("🛑 Alarm sistemi durduruldu.")
 
     finally:
-        alerts.disconnect()
-        print("✅ Bağlantı kapatıldı.")
-
         # Özet
         print()
         print("📊 ÖZET:")

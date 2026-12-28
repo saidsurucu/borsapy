@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "borsapy"
-version = "0.12.0"
+version = "0.13.0"
 description = "Turkish financial markets data library - yfinance-like API for BIST stocks, forex, crypto, and more"
 readme = "README.md"
 license = { text = "Apache-2.0" }
@@ -41,7 +41,7 @@ dependencies = [
     "pydantic>=2.0.0",
     "openpyxl>=3.1.0",
     "urllib3>=2.0.0",
-    "websocket-client>=1.9.0",
+    "yfinance>=1.9.0",
     "openai>=1.0.0",
     "pymupdf4llm>=0.2.9",
     "typer>=0.12.0",

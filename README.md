@@ -76,11 +76,8 @@ borsapy price THYAO GARAN ASELS
 # Geçmiş verileri CSV'ye kaydet
 borsapy history THYAO --period 1y --output csv > thyao.csv
 
-# Teknik sinyaller
-borsapy signals THYAO --interval 1h
-
-# Canlı izleme
-borsapy watch THYAO GARAN --interval 0.5
+# Teknik göstergeler
+borsapy technical THYAO
 
 # Temel tarama
 borsapy screen --template high_dividend --index XU030
@@ -119,12 +116,12 @@ print(hisse.info["dividendYield"])  # Temettü verimi
 
 ### Fiyat Geçmişi
 
-> 💡 **TradingView Veri Kaynağı:** BIST fiyat verileri TradingView WebSocket API üzerinden sağlanır. Varsayılan olarak ~15 dakika gecikmeli. Gerçek zamanlı veri için [TradingView Kimlik Doğrulama](#tradingview-kimlik-doğrulama-gerçek-zamanlı-veri) bölümüne bakın.
+> 💡 **Veri Kaynağı:** Anlık fiyat İş Yatırım'dan, OHLCV geçmişi Yahoo Finance'ten gelir; kapanışlar İş Yatırım ile karşılaştırılıp düzeltilir. Fiyatlar bölünme ve bedelli sermaye artırımlarına göre düzeltilmiştir, temettüye göre düzeltilmemiştir. Yahoo'nun hacmi bazı günlerde eksiktir; bilinmeyen değerler `NaN` olur.
 
 ```python
 # Dönem bazlı
-df = hisse.history(period="1ay")    # Son 1 ay
-df = hisse.history(period="3ay")    # Son 3 ay
+df = hisse.history(period="1mo")    # Son 1 ay
+df = hisse.history(period="3mo")    # Son 3 ay
 df = hisse.history(period="1y")     # Son 1 yıl
 df = hisse.history(period="max")    # Tüm geçmiş
 
@@ -135,15 +132,15 @@ df = hisse.history(start="2024-01-01", end="2024-06-30")
 df = hisse.history(period="max", adjust=False)
 
 # Farklı zaman dilimleri (interval)
-df = hisse.history(period="1g", interval="1m")   # 1 dakikalık mumlar
-df = hisse.history(period="1g", interval="3m")   # 3 dakikalık mumlar
-df = hisse.history(period="1g", interval="5m")   # 5 dakikalık mumlar
-df = hisse.history(period="1g", interval="15m")  # 15 dakikalık mumlar
-df = hisse.history(period="1g", interval="30m")  # 30 dakikalık mumlar
-df = hisse.history(period="1g", interval="45m")  # 45 dakikalık mumlar
-df = hisse.history(period="5g", interval="1h")   # Saatlik mumlar
-df = hisse.history(period="1ay", interval="1d")  # Günlük mumlar (varsayılan)
+df = hisse.history(period="1d", interval="1m")   # 1 dakikalık mumlar
+df = hisse.history(period="1d", interval="5m")   # 5 dakikalık mumlar
+df = hisse.history(period="1d", interval="15m")  # 15 dakikalık mumlar
+df = hisse.history(period="1d", interval="30m")  # 30 dakikalık mumlar
+df = hisse.history(period="5d", interval="1h")   # Saatlik mumlar
+df = hisse.history(period="1mo", interval="1d")  # Günlük mumlar (varsayılan)
 ```
+
+**Gün içi veri sınırları:** `1m` son 7 gün, `5m`-`30m` son 59 gün, `1h` ve `4h` son 729 gün.
 
 ### Finansal Tablolar
 
@@ -229,40 +226,6 @@ print(hisse.info["website"])        # Web sitesi
 print(hisse.info["longBusinessSummary"])  # Faaliyet konusu
 ```
 
-### ETF Sahipliği
-
-Uluslararası ETF'lerin hisse pozisyonlarını görüntüleme.
-
-```python
-import borsapy as bp
-
-stock = bp.Ticker("ASELS")
-
-# ETF holder listesi (DataFrame)
-holders = stock.etf_holders
-print(holders)
-#    symbol exchange                                      name  market_cap_usd  holding_weight_pct           issuer
-# 0    IEMG     AMEX  iShares Core MSCI Emerging Markets ETF    118225730.76            0.090686  BlackRock, Inc.
-# 1     VWO     AMEX     Vanguard FTSE Emerging Markets ETF     85480000.00            0.060000     Vanguard Inc
-
-print(f"Total ETFs: {len(holders)}")
-print(f"Top holder: {holders.iloc[0]['name']}")
-print(f"Total weight: {holders['holding_weight_pct'].sum():.2f}%")
-```
-
-**DataFrame Sütunları:**
-
-| Sütun | Açıklama |
-|-------|----------|
-| `symbol` | ETF sembolü (IEMG, VWO, TUR) |
-| `exchange` | Borsa (AMEX, NASDAQ, LSE, XETR) |
-| `name` | ETF tam adı |
-| `market_cap_usd` | ETF'in bu hissedeki pozisyon değeri (USD) |
-| `holding_weight_pct` | Ağırlık yüzdesi (0.09 = %0.09) |
-| `issuer` | İhraççı (BlackRock, Vanguard, vb.) |
-| `expense_ratio` | Gider oranı |
-| `aum_usd` | Toplam varlık (USD) |
-
 ---
 
 ## Tickers ve download (Çoklu Hisse)
@@ -302,7 +265,7 @@ df = bp.download(["THYAO", "GARAN"], period="1ay", group_by="column")
 
 BIST endekslerine erişim - 79 endeks, bileşen listeleri dahil.
 
-> 💡 **TradingView Veri Kaynağı:** Endeks fiyat verileri TradingView WebSocket API üzerinden sağlanır. Varsayılan olarak ~15 dakika gecikmeli. Gerçek zamanlı veri için [TradingView Kimlik Doğrulama](#tradingview-kimlik-doğrulama-gerçek-zamanlı-veri) bölümüne bakın.
+> 💡 **Veri Kaynağı:** Kapanışlar İş Yatırım'dan, açılış/yüksek/düşük Yahoo Finance'ten gelir. Alt endekslerin çoğunda yalnızca kapanış yayımlanır; açılış/yüksek/düşük `NaN` olur. Hacim yalnızca XU100 için vardır.
 
 ### Temel Kullanım
 
@@ -324,7 +287,7 @@ print(bp.all_indices())
 # Endeks verisi
 xu100 = bp.Index("XU100")
 print(xu100.info)                    # Güncel değer, değişim
-print(xu100.history(period="1ay"))   # OHLCV geçmişi
+print(xu100.history(period="1mo"))   # OHLCV geçmişi
 ```
 
 ### Endeks Bileşenleri
@@ -387,53 +350,24 @@ inr = bp.FX("INR")    # Hindistan Rupisi
 # ... ve daha fazlası
 ```
 
-### Dakikalık/Saatlik Veri (TradingView)
+### Dakikalık/Saatlik Veri
 
-Bazı döviz çiftleri için intraday (dakikalık/saatlik) veri TradingView üzerinden sağlanır.
-
-> 💡 **Gerçek Zamanlı Veri:** TradingView verileri varsayılan olarak ~15 dakika gecikmeli. Gerçek zamanlı veri için [TradingView Kimlik Doğrulama](#tradingview-kimlik-doğrulama-gerçek-zamanlı-veri) bölümüne bakın.
+Döviz kurları ile Brent ve WTI için gün içi veri Yahoo Finance'ten gelir.
 
 ```python
 import borsapy as bp
 
 usd = bp.FX("USD")
 
-# Dakikalık veri
-df = usd.history(period="1g", interval="1m")    # Son 1 gün, 1 dakikalık
-df = usd.history(period="1g", interval="5m")    # 5 dakikalık
-df = usd.history(period="1g", interval="15m")   # 15 dakikalık
-df = usd.history(period="1g", interval="30m")   # 30 dakikalık
+df = usd.history(period="1d", interval="1m")    # Son 1 gün, 1 dakikalık
+df = usd.history(period="5d", interval="1h")    # Son 5 gün, saatlik
+df = usd.history(period="1mo", interval="4h")   # Son 1 ay, 4 saatlik
 
-# Saatlik veri
-df = usd.history(period="5g", interval="1h")    # Son 5 gün, saatlik
-df = usd.history(period="1ay", interval="4h")   # Son 1 ay, 4 saatlik
-
-# Günlük ve üstü (varsayılan, canlidoviz kullanır)
-df = usd.history(period="1ay", interval="1d")   # Günlük
-df = usd.history(period="1ay")                  # Günlük (varsayılan)
+df = usd.history(period="1mo")                  # Günlük (varsayılan, canlidoviz)
+df = usd.history(period="1y", interval="1wk")   # Haftalık
 ```
 
-**İntraday Destekleyen Dövizler (TradingView):**
-
-| Döviz | Symbol | Not |
-|-------|--------|-----|
-| USD/TRY | `USD` | FX:USDTRY |
-| EUR/TRY | `EUR` | FX:EURTRY |
-| GBP/TRY | `GBP` | PEPPERSTONE:GBPTRY |
-| TRY/JPY | `JPY` | FX:TRYJPY (ters çift) |
-
-**İntraday Destekleyen Emtialar (TradingView):**
-
-| Emtia | Symbol | Not |
-|-------|--------|-----|
-| Altın (Ons/USD) | `ons-altin` veya `XAU` | OANDA:XAUUSD |
-| Gümüş (Ons/USD) | `XAG` | OANDA:XAGUSD |
-| Platin (USD) | `XPT` | OANDA:XPTUSD |
-| Paladyum (USD) | `XPD` | OANDA:XPDUSD |
-| Brent Petrol | `BRENT` | TVC:UKOIL |
-| WTI Petrol | `WTI` | TVC:USOIL |
-
-> **Not**: Diğer dövizler (CHF, CAD, AUD, vb.) için TradingView'da TRY çifti bulunmadığından sadece günlük veri mevcuttur (canlidoviz.com). İntraday desteklenmeyen bir döviz için interval belirtilirse hata verir.
+> **Not**: Altın, gümüş, platin ve paladyum için yalnızca günlük ve üstü veri vardır; gün içi `interval` verilirse hata döner.
 
 ### Desteklenen Dövizler
 
@@ -1011,7 +945,7 @@ portfolio.bollinger_bands()        # Bollinger Bands
 
 Tüm varlık sınıfları için teknik analiz göstergeleri (Ticker, Index, Crypto, FX, Fund).
 
-> 💡 **TradingView Entegrasyonu:** Teknik göstergeler (RSI, MACD, BB, ADX, ATR, Stochastic) TradingView Scanner API üzerinden hesaplanır. Bu sayede TradingView'daki değerlerle birebir uyumlu sonuçlar alırsınız. Varsayılan olarak ~15 dakika gecikmeli veri kullanılır. Gerçek zamanlı veri için [TradingView Kimlik Doğrulama](#tradingview-kimlik-doğrulama-gerçek-zamanlı-veri) bölümüne bakın.
+> 💡 Göstergeler fiyat geçmişinden yerel olarak hesaplanır. Tekil değer metodları `interval` alır: `hisse.rsi(interval="1h")`.
 
 ### Tekil Değerler
 
@@ -1022,7 +956,7 @@ hisse = bp.Ticker("THYAO")
 
 # RSI (Relative Strength Index)
 print(hisse.rsi())                    # 65.2 (son değer)
-print(hisse.rsi(rsi_period=7))        # 7 periyotluk RSI
+print(hisse.rsi(interval="1h"))       # Saatlik RSI
 
 # Hareketli Ortalamalar
 print(hisse.sma())                    # 20 günlük SMA
@@ -1048,7 +982,7 @@ print(hisse.atr())                    # 4.25
 print(hisse.obv())                    # 1250000
 
 # VWAP (Volume Weighted Average Price)
-print(hisse.vwap())                   # 285.5
+print(hisse.vwap())                   # 285.5 (son seans)
 
 # ADX (Average Directional Index)
 print(hisse.adx())                    # 32.5
@@ -1305,271 +1239,32 @@ HA_High  = max(High, HA_Open, HA_Close)
 HA_Low   = min(Low, HA_Open, HA_Close)
 ```
 
-### TradingView TA Sinyalleri
-
-TradingView Scanner API ile teknik analiz sinyalleri (AL/SAT/TUT).
-
-> 💡 **Gerçek Zamanlı Veri:** Varsayılan olarak ~15 dakika gecikmeli. Gerçek zamanlı sinyaller için [TradingView Kimlik Doğrulama](#tradingview-kimlik-doğrulama-gerçek-zamanlı-veri) bölümüne bakın.
-
-```python
-import borsapy as bp
-
-stock = bp.Ticker("THYAO")
-
-# Tek timeframe (varsayılan: günlük)
-signals = stock.ta_signals()
-print(signals['summary']['recommendation'])  # "STRONG_BUY", "BUY", "NEUTRAL", "SELL", "STRONG_SELL"
-print(signals['summary']['buy'])             # 12 (AL sinyali veren gösterge sayısı)
-print(signals['oscillators']['compute']['RSI'])  # "BUY", "SELL", "NEUTRAL"
-print(signals['moving_averages']['values']['EMA20'])  # 285.5
-
-# Belirli timeframe
-signals_1h = stock.ta_signals(interval="1h")   # Saatlik
-signals_4h = stock.ta_signals(interval="4h")   # 4 saatlik
-signals_1w = stock.ta_signals(interval="1W")   # Haftalık
-
-# Tüm timeframe'ler tek seferde
-all_signals = stock.ta_signals_all_timeframes()
-print(all_signals['1h']['summary']['recommendation'])
-print(all_signals['1d']['summary']['recommendation'])
-print(all_signals['1W']['summary']['recommendation'])
-
-# Diğer varlık sınıfları için de çalışır
-bp.Index("XU100").ta_signals()
-bp.FX("USD").ta_signals()
-bp.Crypto("BTCTRY").ta_signals()
-```
-
-**Desteklenen Timeframe'ler:** `1m`, `5m`, `15m`, `30m`, `1h`, `2h`, `4h`, `1d`, `1W`, `1M`
-
-**Sinyal Çıktı Formatı:**
-```python
-{
-    "symbol": "THYAO",
-    "exchange": "BIST",
-    "interval": "1d",
-    "summary": {
-        "recommendation": "BUY",  # STRONG_BUY, BUY, NEUTRAL, SELL, STRONG_SELL
-        "buy": 12, "sell": 5, "neutral": 9
-    },
-    "oscillators": {
-        "recommendation": "NEUTRAL",
-        "buy": 2, "sell": 2, "neutral": 7,
-        "compute": {"RSI": "NEUTRAL", "MACD": "SELL", ...},
-        "values": {"RSI": 48.95, "MACD.macd": 3.78, ...}
-    },
-    "moving_averages": {
-        "recommendation": "BUY",
-        "buy": 10, "sell": 3, "neutral": 2,
-        "compute": {"EMA10": "BUY", "SMA20": "BUY", ...},
-        "values": {"EMA10": 285.5, "SMA20": 284.2, ...}
-    }
-}
-```
-
----
-
-## Gerçek Zamanlı Veri Akışı (TradingView Streaming)
-
-Düşük gecikmeli, yüksek verimli gerçek zamanlı veri akışı. Persistent WebSocket bağlantısı ile anlık fiyat ve mum verisi.
-
-> ⚠️ **Önemli:** Varsayılan olarak TradingView verileri ~15 dakika gecikmeli. Gerçek zamanlı BIST verisi için TradingView Pro hesabı ve BIST veri paketi gerekir. Detaylar için [TradingView Kimlik Doğrulama](#tradingview-kimlik-doğrulama-gerçek-zamanlı-veri) bölümüne bakın.
-
-### Temel Kullanım
-
-```python
-import borsapy as bp
-
-# Stream oluştur ve bağlan
-stream = bp.TradingViewStream()
-stream.connect()
-
-# Sembollere abone ol
-stream.subscribe("THYAO")
-stream.subscribe("GARAN")
-stream.subscribe("ASELS")
-
-# Anlık fiyat al (cached, <1ms)
-quote = stream.get_quote("THYAO")
-print(quote['last'])           # 299.0
-print(quote['bid'])            # 298.9
-print(quote['ask'])            # 299.1
-print(quote['volume'])         # 12345678
-print(quote['change_percent']) # 2.5
-
-# İlk quote için bekle (blocking)
-quote = stream.wait_for_quote("THYAO", timeout=5.0)
-
-# Callback ile real-time updates
-def on_price_update(symbol, quote):
-    print(f"{symbol}: {quote['last']} ({quote['change_percent']:+.2f}%)")
-
-stream.on_quote("THYAO", on_price_update)
-
-# Tüm semboller için callback
-stream.on_any_quote(lambda s, q: print(f"{s}: {q['last']}"))
-
-# Bağlantıyı kapat
-stream.disconnect()
-```
-
-### Context Manager Kullanımı
-
-```python
-import borsapy as bp
-
-with bp.TradingViewStream() as stream:
-    stream.subscribe("THYAO")
-    quote = stream.wait_for_quote("THYAO", timeout=5.0)
-    print(quote['last'])
-```
-
-### Chart Verileri (OHLCV Streaming)
-
-Gerçek zamanlı mum grafiği verisi.
-
-```python
-import borsapy as bp
-
-stream = bp.TradingViewStream()
-stream.connect()
-
-# Mum grafiği aboneliği
-stream.subscribe_chart("THYAO", "1m")   # 1 dakikalık mumlar
-stream.subscribe_chart("GARAN", "5m")   # 5 dakikalık mumlar
-stream.subscribe_chart("ASELS", "1h")   # Saatlik mumlar
-
-# Callback ile mum güncellemeleri
-def on_candle(symbol, interval, candle):
-    print(f"{symbol} {interval}: O={candle['open']} H={candle['high']} L={candle['low']} C={candle['close']}")
-
-stream.on_candle("THYAO", "1m", on_candle)
-
-# Tüm mumlar için callback
-stream.on_any_candle(lambda s, i, c: print(f"{s} {i}: {c['close']}"))
-
-# Cached mum verisi al
-candle = stream.get_candle("THYAO", "1m")
-candles = stream.get_candles("THYAO", "1m")  # Tüm mumlar (list)
-
-# İlk mum için bekle
-candle = stream.wait_for_candle("THYAO", "1m", timeout=10.0)
-
-stream.disconnect()
-```
-
-**Desteklenen Timeframe'ler:** `1m`, `5m`, `15m`, `30m`, `1h`, `4h`, `1d`, `1wk`, `1mo`
-
-### TradingView Kimlik Doğrulama (Gerçek Zamanlı Veri)
-
-Varsayılan olarak TradingView verileri ~15 dakika gecikmeli. Gerçek zamanlı BIST verisi için TradingView'da aşağıdaki aboneliklere ihtiyacınız var:
-
-1. **Essential** veya üzeri plan (Pro, Pro+, Premium)
-2. **BIST Real-time Market Data** paketi (ek ücretli)
-
-> TradingView hesabınızda: Profil → Hesap ve Faturalama → Piyasa Verileri Abonelikleri → "Borsa Istanbul" ekleyin.
-
-```python
-import borsapy as bp
-
-# Yöntem 1: Username/Password ile login
-bp.set_tradingview_auth(
-    username="user@email.com",
-    password="mypassword"
-)
-
-# Yöntem 2: Mevcut session token ile
-bp.set_tradingview_auth(
-    session="abc123...",          # sessionid cookie
-    session_sign="xyz789..."      # sessionid_sign cookie
-)
-
-# Artık gerçek zamanlı veri
-stream = bp.TradingViewStream()
-stream.connect()
-stream.subscribe("THYAO")
-quote = stream.wait_for_quote("THYAO")
-print(quote['last'])  # Gerçek zamanlı fiyat
-
-# Logout
-bp.clear_tradingview_auth()
-```
-
-**Session süresi:** ~30 gün (remember=on ile)
-
-**Chrome DevTools ile Cookie Alma:**
-
-1. TradingView'a giriş yapın (tradingview.com)
-2. `F12` veya `Ctrl+Shift+I` ile DevTools'u açın
-3. **Application** sekmesine gidin
-4. Sol menüden **Cookies** → `https://www.tradingview.com` seçin
-5. Aşağıdaki cookie'leri bulun ve değerlerini kopyalayın:
-   - `sessionid` → `session` parametresi
-   - `sessionid_sign` → `session_sign` parametresi
-
-```python
-bp.set_tradingview_auth(
-    session="kopyaladığınız_sessionid_değeri",
-    session_sign="kopyaladığınız_sessionid_sign_değeri"
-)
-```
-
-### Quote Alanları (46 alan)
-
-| Kategori | Alanlar |
-|----------|---------|
-| **Fiyat** | `last`, `change`, `change_percent`, `bid`, `ask`, `bid_size`, `ask_size`, `volume` |
-| **OHLC** | `open`, `high`, `low`, `prev_close` |
-| **Temel** | `market_cap`, `pe_ratio`, `eps`, `dividend_yield`, `beta` |
-| **52 Hafta** | `high_52_week`, `low_52_week` |
-| **Meta** | `description`, `currency`, `timestamp` |
-
-### Performans Karşılaştırması
-
-| Metrik | Eski (get_quote) | Yeni (TradingViewStream) |
-|--------|------------------|--------------------------|
-| Gecikme | ~7000ms | ~50-100ms |
-| Throughput | 0.1 req/s | 10-20 req/s |
-| Bağlantı | Her istekte yeni | Tek persistent |
-| Cached Quote | N/A | <1ms |
-
-> **Teşekkür:** Bu TradingView entegrasyonu [Mathieu2301/TradingView-API](https://github.com/Mathieu2301/TradingView-API) projesinden ilham alınarak geliştirilmiştir.
-
----
-
 ## Sembol Arama (Search)
 
-TradingView symbol search API ile çoklu piyasada sembol arama.
+BIST hisselerinde (KAP listesi), BIST endekslerinde ve BtcTurk paritelerinde arama.
 
 ```python
 import borsapy as bp
 
 # Basit arama
 bp.search("banka")           # ['AKBNK', 'GARAN', 'ISCTR', ...]
-bp.search("enerji")          # ['AKSEN', 'ODAS', 'ZOREN', ...]
 bp.search("THY")             # ['THYAO']
 
 # Tip filtreleme
-bp.search("gold", type="forex")     # Altın pariteleri
 bp.search("BTC", type="crypto")     # Kripto
 bp.search("XU", type="index")       # Endeksler
-bp.search("F_XU030", type="futures") # Vadeli kontratlar
-
-# Exchange filtresi
-bp.search("GARAN", exchange="BIST")  # Sadece BIST
 
 # Detaylı sonuç
-results = bp.search("THYAO", full_info=True)
-# [{'symbol': 'THYAO', 'exchange': 'BIST', 'description': 'TURK HAVA YOLLARI', ...}]
+bp.search("THYAO", full_info=True)
+# [{'symbol': 'THYAO', 'description': '...', 'exchange': 'BIST', 'type': 'stock'}]
 
 # Kısa yol fonksiyonları
 bp.search_bist("banka")      # Sadece BIST hisseleri
 bp.search_crypto("ETH")      # Sadece kripto
-bp.search_forex("USD")       # Sadece forex
 bp.search_index("XU")        # Sadece endeksler
 ```
 
-**Desteklenen Tipler:** `stock`, `forex`, `crypto`, `index`, `futures`, `bond`, `fund`
+**Desteklenen Tipler:** `stock`, `index`, `crypto`
 
 ---
 
@@ -1725,98 +1420,6 @@ result = bt.run()
 
 ---
 
-## Pine Script Streaming Indicators
-
-TradingView'ın Pine Script göstergelerini gerçek zamanlı olarak alın.
-
-> 💡 **Gerçek Zamanlı Veri:** Varsayılan olarak ~15 dakika gecikmeli. Gerçek zamanlı gösterge değerleri için [TradingView Kimlik Doğrulama](#tradingview-kimlik-doğrulama-gerçek-zamanlı-veri) bölümüne bakın.
-
-```python
-import borsapy as bp
-
-stream = bp.TradingViewStream()
-stream.connect()
-
-# Önce chart'a abone ol
-stream.subscribe_chart("THYAO", "1m")
-
-# Pine gösterge ekle
-stream.add_study("THYAO", "1m", "RSI")           # Varsayılan ayarlar
-stream.add_study("THYAO", "1m", "RSI", length=7) # Custom period
-stream.add_study("THYAO", "1m", "MACD")
-stream.add_study("THYAO", "1m", "BB")            # Bollinger Bands
-
-# Değerleri bekle ve al
-rsi = stream.wait_for_study("THYAO", "1m", "RSI", timeout=10)
-print(rsi['value'])  # 48.5
-
-# Tüm göstergeleri al
-studies = stream.get_studies("THYAO", "1m")
-print(studies)
-# {
-#     'RSI': {'value': 48.5},
-#     'MACD': {'macd': 3.2, 'signal': 2.8, 'histogram': 0.4},
-#     'BB': {'upper': 296.8, 'middle': 285.0, 'lower': 273.2}
-# }
-
-# Callback ile real-time updates
-def on_rsi_update(symbol, interval, indicator, values):
-    print(f"{symbol} {indicator}: {values}")
-
-stream.on_study("THYAO", "1m", "RSI", on_rsi_update)
-stream.on_any_study(lambda s, i, n, v: print(f"{s} {n}: {v}"))
-
-stream.disconnect()
-```
-
-### Desteklenen Pine Göstergeler
-
-| Gösterge | TradingView ID | Outputs |
-|----------|----------------|---------|
-| RSI | `STD;RSI` | value |
-| MACD | `STD;MACD` | macd, signal, histogram |
-| BB/Bollinger | `STD;BB` | upper, middle, lower |
-| EMA | `STD;EMA` | value |
-| SMA | `STD;SMA` | value |
-| Stochastic | `STD;Stochastic` | k, d |
-| ATR | `STD;ATR` | value |
-| ADX | `STD;ADX` | adx, plus_di, minus_di |
-| OBV | `STD;OBV` | value |
-| VWAP | `STD;VWAP` | value |
-| Ichimoku | `STD;Ichimoku%Cloud` | conversion, base, span_a, span_b |
-| Supertrend | `STD;Supertrend` | value, direction |
-| Parabolic SAR | `STD;Parabolic%SAR` | value |
-| CCI | `STD;CCI` | value |
-| MFI | `STD;MFI` | value |
-
-### Custom Indicator Kullanımı
-
-TradingView auth ile custom/community göstergeler kullanabilirsiniz.
-
-```python
-import borsapy as bp
-
-# TradingView auth ayarla
-bp.set_tradingview_auth(
-    session="sessionid_cookie",
-    signature="sessionid_sign_cookie"
-)
-
-stream = bp.TradingViewStream()
-stream.connect()
-stream.subscribe_chart("THYAO", "1m")
-
-# Public community indicator
-stream.add_study("THYAO", "1m", "PUB;abc123")
-
-# User's own indicator
-stream.add_study("THYAO", "1m", "USER;xyz789")
-
-values = stream.get_study("THYAO", "1m", "PUB;abc123")
-```
-
----
-
 ## Inflation (Enflasyon)
 
 TCMB enflasyon verileri.
@@ -1871,96 +1474,6 @@ print(viop.index_options)      # Endeks opsiyonları
 # Sembol bazlı arama
 print(viop.get_by_symbol("THYAO"))  # THYAO'nun tüm türevleri
 ```
-
-### VIOP Kontrat Arama ve Listeleme
-
-```python
-import borsapy as bp
-
-# Mevcut VIOP kontratlarını listele
-contracts = bp.viop_contracts("XU030D")  # BIST30 vadeli kontratları
-print(contracts)  # ['XU030DG2026', 'XU030DJ2026', ...]
-
-# Altın vadeli kontratları (D eki yok)
-gold_contracts = bp.viop_contracts("XAUTRY")
-print(gold_contracts)  # ['XAUTRYG2026', 'XAUTRYJ2026', ...]
-
-# VIOP sembol arama
-bp.search_viop("XU030")    # ['XU030D', 'XU030DG2026', ...]
-bp.search_viop("gold")     # Altın vadeli kontratları
-
-# Detaylı kontrat bilgisi
-contracts = bp.viop_contracts("XU030D", full_info=True)
-# [
-#     {'symbol': 'XU030DG2026', 'month_code': 'G', 'year': '2026', ...},
-#     {'symbol': 'XU030DJ2026', 'month_code': 'J', 'year': '2026', ...},
-# ]
-```
-
-### VIOP Gerçek Zamanlı Streaming
-
-TradingView WebSocket ile vadeli kontratların gerçek zamanlı fiyatları.
-
-```python
-import borsapy as bp
-
-stream = bp.TradingViewStream()
-stream.connect()
-
-# Vadeli kontrata abone ol (belirli vade)
-stream.subscribe("XU030DG2026")      # BIST30 Şubat 2026
-stream.subscribe("XAUTRYG2026")      # Altın TRY Şubat 2026
-stream.subscribe("USDTRYG2026")      # Dolar TRY Şubat 2026
-
-# Fiyat al
-quote = stream.wait_for_quote("XU030DG2026", timeout=5)
-print(f"BIST30 Vadeli: {quote['last']} TL, Değişim: {quote['change_percent']:.2f}%")
-
-# Callback ile
-def on_viop_update(symbol, quote):
-    print(f"{symbol}: {quote['last']} TL, Vol: {quote['volume']}")
-
-stream.on_quote("XU030DG2026", on_viop_update)
-
-# Chart verileri (OHLCV)
-stream.subscribe_chart("XU030DG2026", "1m")
-candle = stream.wait_for_candle("XU030DG2026", "1m")
-print(f"Open: {candle['open']}, Close: {candle['close']}")
-
-stream.disconnect()
-```
-
-### VIOP Kontrat Formatı
-
-Kontrat formatı: Base symbol + Month code + Year (örn: `XU030DG2026`)
-
-**Ay Kodları:**
-
-| Kod | Ay |
-|-----|-----|
-| F | Ocak |
-| G | Şubat |
-| H | Mart |
-| J | Nisan |
-| K | Mayıs |
-| M | Haziran |
-| N | Temmuz |
-| Q | Ağustos |
-| U | Eylül |
-| V | Ekim |
-| X | Kasım |
-| Z | Aralık |
-
-**Desteklenen VIOP Kontratları:**
-
-| Tip | Örnek Base Symbol | Açıklama |
-|-----|-------------------|----------|
-| Endeks | `XU030D`, `XU100D`, `XLBNKD` | BIST endeks vadeli |
-| Döviz | `USDTRYD`, `EURTRD` | Döviz vadeli |
-| Altın | `XAUTRY`, `XAUUSD` | Altın vadeli (TRY/USD, D eki yok) |
-| Hisse | `THYAOD`, `GARAND` | Pay vadeli |
-
-> **Not**: Continuous kontratlar (`XU030D1!`) TradingView WebSocket'te çalışmıyor. Belirli vade kontratları kullanın (örn: `XU030DG2026`).
 
 ---
 
@@ -2834,21 +2347,20 @@ print(sonuc)
 
 | Modül | Kaynak | Açıklama |
 |-------|--------|----------|
-| Ticker | İş Yatırım, TradingView, KAP, hedeffiyat.com.tr, isinturkiye.com.tr | Hisse verileri, finansallar, bildirimler, analist hedefleri, ISIN, ETF sahipliği |
-| Index | TradingView, BIST | BIST endeksleri, bileşen listeleri |
-| FX | canlidoviz.com, doviz.com, TradingView | 65 döviz, altın, emtia; banka/kurum kurları; intraday (TradingView) |
+| Ticker | İş Yatırım, Yahoo Finance, KAP, hedeffiyat.com.tr, isinturkiye.com.tr | Hisse verileri, finansallar, bildirimler, analist hedefleri, ISIN |
+| Index | İş Yatırım, Yahoo Finance, BIST | BIST endeksleri, bileşen listeleri |
+| FX | canlidoviz.com, doviz.com, Yahoo Finance | 65 döviz, altın, emtia; banka/kurum kurları; gün içi veri |
 | Crypto | BtcTurk | Kripto para verileri |
 | Fund | TEFAS | Yatırım fonu verileri, varlık dağılımı, tarama/karşılaştırma, stopaj oranları |
 | Inflation | TCMB | Enflasyon verileri |
-| VIOP | İş Yatırım, TradingView | Vadeli işlem/opsiyon; gerçek zamanlı streaming |
+| VIOP | İş Yatırım | Vadeli işlem/opsiyon |
 | Bond | doviz.com | Devlet tahvili faiz oranları (2Y, 5Y, 10Y) |
 | TCMB | tcmb.gov.tr | Merkez Bankası faiz oranları (politika, gecelik, LON) |
 | EVDS | TCMB EVDS3 | Elektronik Veri Dağıtım Sistemi v3 — 145 kategori, on binlerce makro seri (faiz, döviz, ödemeler dengesi, para arzı, beklentiler...) |
 | Eurobond | ziraatbank.com.tr | Türk devlet eurobondları (USD/EUR, 38+ tahvil) |
 | EconomicCalendar | doviz.com | Ekonomik takvim (TR, US, EU, DE, GB, JP, CN) |
 | Screener | İş Yatırım | Hisse tarama (İş Yatırım gelişmiş hisse arama) |
-| TradingViewStream | TradingView WebSocket | Gerçek zamanlı fiyat, OHLCV, Pine Script göstergeleri |
-| Search | TradingView | Sembol arama (hisse, döviz, kripto, endeks, vadeli) |
+| Search | KAP, BtcTurk | Sembol arama (hisse, endeks, kripto) |
 | Backtest | Yerel | Strateji backtesting engine |
 | Twitter/X | Scweet (optional) | Tweet arama (Twitter GraphQL API, cookie auth) |
 
@@ -2864,20 +2376,17 @@ print(sonuc)
 - Analist hedefleri ve tavsiyeler
 
 ### borsapy'ye Özgü
-- **TradingViewStream**: Gerçek zamanlı WebSocket streaming - quote, OHLCV, Pine Script göstergeleri
 - **Backtest Engine**: Strateji backtesting framework - Sharpe, max drawdown, trade analizi
 - **Replay Mode**: Backtesting için tarihsel candle-by-candle oynatma
-- **Search**: TradingView sembol arama - hisse, döviz, kripto, endeks, vadeli
-- **TA Signals**: TradingView teknik analiz sinyalleri - AL/SAT/TUT (11 oscillator + 17 MA)
+- **Search**: Sembol arama - hisse, endeks, kripto
 - **Heikin Ashi**: Alternatif mum grafiği hesaplama
-- **ETF Holders**: Uluslararası ETF'lerin hisse pozisyonları
 - **Portfolio**: Çoklu varlık portföy yönetimi + risk metrikleri (Sharpe, Sortino, Beta, Alpha)
-- **FX**: Döviz ve emtia verileri + banka kurları + intraday (TradingView)
+- **FX**: Döviz ve emtia verileri + banka kurları + gün içi veri
 - **Crypto**: Kripto para (BtcTurk)
 - **Fund**: Yatırım fonları + varlık dağılımı + tarama/karşılaştırma + stopaj oranları (TEFAS)
 - **Inflation**: Enflasyon verileri ve hesaplayıcı (TCMB)
 - **EVDS**: TCMB Elektronik Veri Dağıtım Sistemi v3 — 145 kategori, on binlerce makro seri, yfinance benzeri arayüz (period/aggregation/formula), katalog navigasyonu, fuzzy arama, dashboard'lar (key gerekir, ücretsiz)
-- **VIOP**: Vadeli işlem/opsiyon + gerçek zamanlı streaming + kontrat arama
+- **VIOP**: Vadeli işlem/opsiyon
 - **Bond**: Devlet tahvili faiz oranları + risk_free_rate (doviz.com)
 - **TCMB**: Merkez Bankası faiz oranları - politika, gecelik, LON + geçmiş (tcmb.gov.tr)
 - **Eurobond**: Türk devlet eurobondları - 38+ tahvil, USD/EUR (ziraatbank.com.tr)
@@ -2898,8 +2407,8 @@ Ek özellik istekleri ve öneriler için [GitHub Discussions](https://github.com
 ## Sorumluluk Reddi
 
 Bu kütüphane aracılığıyla erişilen veriler, ilgili veri kaynaklarına aittir:
-- **İş Yatırım** (isyatirim.com.tr): Finansal tablolar, hisse tarama, VIOP
-- **TradingView** (tradingview.com): Hisse OHLCV, endeksler, gerçek zamanlı streaming, teknik analiz sinyalleri, sembol arama, ETF sahipliği
+- **İş Yatırım** (isyatirim.com.tr): Anlık fiyatlar, kapanışlar, finansal tablolar, hisse tarama, VIOP
+- **Yahoo Finance** (finance.yahoo.com): OHLCV geçmişi ve gün içi veri
 - **KAP** (kap.org.tr): Şirket bildirimleri, ortaklık yapısı
 - **TCMB** (tcmb.gov.tr): Enflasyon verileri, merkez bankası faiz oranları
 - **BtcTurk**: Kripto para verileri

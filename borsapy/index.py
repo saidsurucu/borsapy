@@ -6,7 +6,7 @@ from typing import Any
 import pandas as pd
 
 from borsapy._providers.bist_index import get_bist_index_provider
-from borsapy._providers.tradingview import get_tradingview_provider
+from borsapy._providers.bist_prices import get_bist_price_provider
 from borsapy.technical import TechnicalMixin
 
 # Known market indices with their names
@@ -79,7 +79,7 @@ class Index(TechnicalMixin):
             symbol: Index symbol (e.g., "XU100", "XU030", "XBANK").
         """
         self._symbol = symbol.upper()
-        self._tradingview = get_tradingview_provider()
+        self._prices = get_bist_price_provider()
         self._bist_index = get_bist_index_provider()
         self._info_cache: dict[str, Any] | None = None
         self._components_cache: list[dict[str, Any]] | None = None
@@ -108,8 +108,7 @@ class Index(TechnicalMixin):
             - update_time: Last update timestamp
         """
         if self._info_cache is None:
-            # Use TradingView API to get quote (same endpoint works for indices)
-            quote = self._tradingview.get_quote(self._symbol)
+            quote = self._prices.get_quote(self._symbol)
             quote["name"] = INDICES.get(self._symbol, self._symbol)
             quote["type"] = "index"
             self._info_cache = quote
@@ -173,7 +172,8 @@ class Index(TechnicalMixin):
 
         Returns:
             DataFrame with columns: Open, High, Low, Close, Volume.
-            Index is the Date.
+            Index is the Date. Most sub-indices only publish a daily close, so their
+            Open, High and Low are NaN; Volume is only available for XU100.
 
         Examples:
             >>> idx = Index("XU100")
@@ -185,8 +185,7 @@ class Index(TechnicalMixin):
         start_dt = self._parse_date(start) if start else None
         end_dt = self._parse_date(end) if end else None
 
-        # Use TradingView provider (same API works for indices)
-        return self._tradingview.get_history(
+        return self._prices.get_history(
             symbol=self._symbol,
             period=period,
             interval=interval,
@@ -204,14 +203,6 @@ class Index(TechnicalMixin):
             except ValueError:
                 continue
         raise ValueError(f"Could not parse date: {date}")
-
-    def _get_ta_symbol_info(self) -> tuple[str, str]:
-        """Get TradingView symbol and screener for TA signals.
-
-        Returns:
-            Tuple of (tv_symbol, screener) for TradingView Scanner API.
-        """
-        return (f"BIST:{self._symbol}", "turkey")
 
     def __repr__(self) -> str:
         return f"Index('{self._symbol}')"

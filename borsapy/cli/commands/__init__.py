@@ -3,7 +3,6 @@ borsapy CLI commands.
 """
 
 from borsapy.cli.commands import (
-    auth,
     bonds,
     companies,
     compare,
@@ -22,17 +21,14 @@ from borsapy.cli.commands import (
     quote,
     screen,
     search,
-    signals,
     splits,
     targets,
     tcmb,
     technical,
     viop,
-    watch,
 )
 
 __all__ = [
-    "auth",
     "bonds",
     "companies",
     "compare",
@@ -51,11 +47,9 @@ __all__ = [
     "quote",
     "screen",
     "search",
-    "signals",
     "splits",
     "targets",
     "tcmb",
     "technical",
     "viop",
-    "watch",
 ]

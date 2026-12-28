@@ -7,8 +7,8 @@ from typing import Any
 
 import pandas as pd
 
+from borsapy._providers.bist_prices import get_bist_price_provider
 from borsapy._providers.kap import get_kap_provider
-from borsapy._providers.tradingview import get_tradingview_provider
 from borsapy.technical import TechnicalMixin
 from borsapy.twitter import TwitterMixin, _build_stock_query
 
@@ -18,7 +18,7 @@ def _compute_adj_close(
 ) -> pd.Series:
     """Compute backward dividend-adjusted close prices (yfinance "Adj Close").
 
-    Assumes ``close`` is already split-adjusted (TradingView default). For each
+    Assumes ``close`` is already split-adjusted (the default). For each
     ex-dividend date ``t`` with close ``C_t`` and amount ``D``, all prices
     strictly before ``t`` are multiplied by ``(C_t - D) / C_t``. This yields a
     total-return price series: what you'd have if every dividend were
@@ -65,6 +65,13 @@ def _compute_adj_close(
         factor.loc[before_mask] *= adj
 
     return close * factor
+
+
+def _year_range(history: pd.DataFrame) -> tuple[float | None, float | None]:
+    """Highest high and lowest low, or None when most days have no published range."""
+    if history["High"].notna().mean() < 0.9:
+        return None, None
+    return float(history["High"].max()), float(history["Low"].min())
 
 
 class FastInfo:
@@ -147,8 +154,7 @@ class FastInfo:
         try:
             hist = self._ticker.history(period="1y")
             if not hist.empty:
-                year_high = float(hist["High"].max())
-                year_low = float(hist["Low"].min())
+                year_high, year_low = _year_range(hist)
                 if len(hist) >= 50:
                     fifty_day_avg = float(hist["Close"].tail(50).mean())
                 if len(hist) >= 200:
@@ -225,7 +231,7 @@ class EnrichedInfo:
     Lazy-loading info dictionary with yfinance-compatible field names.
 
     Provides dict-like access to ticker information with three lazy-loaded groups:
-    - Basic fields (from TradingView quote): last, open, high, low, close, volume, amount
+    - Basic fields (from the İş Yatırım quote): last, open, high, low, close, volume, amount
     - Extended fields (from İş Yatırım + calculations): marketCap, trailingPE, etc.
     - Dividend fields (calculated): dividendYield, exDividendDate
 
@@ -313,9 +319,9 @@ class EnrichedInfo:
         self._dividend_data: dict[str, Any] | None = None
 
     def _load_basic(self) -> dict[str, Any]:
-        """Load basic quote data from TradingView."""
+        """Load basic quote data from İş Yatırım."""
         if self._basic_data is None:
-            self._basic_data = self._ticker._tradingview.get_quote(self._ticker._symbol)
+            self._basic_data = self._ticker._prices.get_quote(self._ticker._symbol)
         return self._basic_data
 
     def _load_extended(self) -> dict[str, Any]:
@@ -338,8 +344,7 @@ class EnrichedInfo:
         try:
             hist = self._ticker.history(period="1y")
             if not hist.empty:
-                year_high = float(hist["High"].max())
-                year_low = float(hist["Low"].min())
+                year_high, year_low = _year_range(hist)
                 if len(hist) >= 50:
                     fifty_avg = round(float(hist["Close"].tail(50).mean()), 2)
                 if len(hist) >= 200:
@@ -544,12 +549,11 @@ class Ticker(TechnicalMixin, TwitterMixin):
                     The ".IS" or ".E" suffix is optional and will be removed.
         """
         self._symbol = symbol.upper().replace(".IS", "").replace(".E", "")
-        self._tradingview = get_tradingview_provider()
+        self._prices = get_bist_price_provider()
         self._isyatirim = None  # Lazy load for financial statements
         self._kap = None  # Lazy load for KAP disclosures
         self._isin_provider = None  # Lazy load for ISIN lookup
         self._hedeffiyat = None  # Lazy load for analyst price targets
-        self._etf_provider = None  # Lazy load for ETF holders
 
     def _get_tweet_query(self) -> str:
         return _build_stock_query(self._symbol)
@@ -585,14 +589,6 @@ class Ticker(TechnicalMixin, TwitterMixin):
 
             self._hedeffiyat = get_hedeffiyat_provider()
         return self._hedeffiyat
-
-    def _get_etf_provider(self):
-        """Lazy load TradingView ETF provider for ETF holders."""
-        if self._etf_provider is None:
-            from borsapy._providers.tradingview_etf import get_tradingview_etf_provider
-
-            self._etf_provider = get_tradingview_etf_provider()
-        return self._etf_provider
 
     @property
     def symbol(self) -> str:
@@ -721,7 +717,7 @@ class Ticker(TechnicalMixin, TwitterMixin):
         start_dt = self._parse_date(start) if start else None
         end_dt = self._parse_date(end) if end else None
 
-        df = self._tradingview.get_history(
+        df = self._prices.get_history(
             symbol=self._symbol,
             period=period,
             interval=interval,
@@ -804,8 +800,7 @@ class Ticker(TechnicalMixin, TwitterMixin):
         """
         Reverse split adjustments to return raw unadjusted prices.
 
-        TradingView returns split-adjusted prices by default. This method
-        uses the splits data from İş Yatırım to reverse the adjustments.
+        Prices are split-adjusted by default. This method uses the splits data from İş Yatırım to reverse the adjustments.
         """
         try:
             splits = self.splits
@@ -1323,42 +1318,6 @@ class Ticker(TechnicalMixin, TwitterMixin):
         """
         return self._get_hedeffiyat().get_price_targets(self._symbol)
 
-    @property
-    def etf_holders(self) -> pd.DataFrame:
-        """
-        Get international ETFs that hold this stock.
-
-        Returns data from TradingView showing which ETFs hold this stock,
-        including position value, weight, and ETF characteristics.
-
-        Returns:
-            DataFrame with ETF holder information:
-            - symbol: ETF ticker symbol
-            - exchange: Exchange (AMEX, NASDAQ, LSE, etc.)
-            - name: ETF full name
-            - market_cap_usd: Position value in USD
-            - holding_weight_pct: Weight percentage (0.09 = 0.09%)
-            - issuer: ETF issuer (BlackRock, Vanguard, etc.)
-            - management: Management style (Passive/Active)
-            - focus: Investment focus (Total Market, Emerging Markets, etc.)
-            - expense_ratio: Expense ratio (0.09 = 0.09%)
-            - aum_usd: Total assets under management (USD)
-            - price: Current ETF price
-            - change_pct: Change percentage
-
-        Examples:
-            >>> stock = Ticker("ASELS")
-            >>> holders = stock.etf_holders
-            >>> holders[['symbol', 'name', 'holding_weight_pct']].head()
-               symbol                                      name  holding_weight_pct
-            0    IEMG  iShares Core MSCI Emerging Markets ETF            0.090686
-            1     VWO     Vanguard FTSE Emerging Markets ETF            0.060000
-
-            >>> print(f"Total ETFs: {len(holders)}")
-            Total ETFs: 118
-        """
-        return self._get_etf_provider().get_etf_holders(self._symbol)
-
     @cached_property
     def earnings_dates(self) -> pd.DataFrame:
         """
@@ -1436,14 +1395,6 @@ class Ticker(TechnicalMixin, TwitterMixin):
             except ValueError:
                 continue
         raise ValueError(f"Could not parse date: {date}")
-
-    def _get_ta_symbol_info(self) -> tuple[str, str]:
-        """Get TradingView symbol and screener for TA signals.
-
-        Returns:
-            Tuple of (tv_symbol, screener) for TradingView Scanner API.
-        """
-        return (f"BIST:{self._symbol}", "turkey")
 
     def __repr__(self) -> str:
         return f"Ticker('{self._symbol}')"

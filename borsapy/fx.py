@@ -5,39 +5,18 @@ from typing import Any
 
 import pandas as pd
 
+from borsapy._providers.bist_prices import (
+    INTRADAY_LIMIT_DAYS,
+    resample_ohlcv,
+    yahoo_intraday,
+)
 from borsapy._providers.canlidoviz import get_canlidoviz_provider
 from borsapy._providers.dovizcom import get_dovizcom_provider
-from borsapy._providers.tradingview import get_tradingview_provider
 from borsapy.technical import TechnicalMixin
 from borsapy.twitter import TwitterMixin, _build_fx_query
 
-# TradingView symbol mapping for currencies (asset -> (exchange, symbol))
-# Note: Only pairs that are verified to work on TradingView free tier
-TV_CURRENCY_MAP = {
-    # Major currencies -> TRY pairs (verified working)
-    "USD": ("FX", "USDTRY"),
-    "EUR": ("FX", "EURTRY"),
-    "GBP": ("PEPPERSTONE", "GBPTRY"),
-    "JPY": ("FX", "TRYJPY"),  # Inverse pair (TRY/JPY)
-    # Note: CHF, CAD, AUD, NZD etc. TRY pairs not available on TradingView
-    # Use daily data from canlidoviz for these currencies
-}
-
-# TradingView symbol mapping for precious metals and commodities
-TV_COMMODITY_MAP = {
-    # Precious metals (USD prices)
-    "ons-altin": ("OANDA", "XAUUSD"),
-    "XAU": ("OANDA", "XAUUSD"),
-    "XAG": ("OANDA", "XAGUSD"),
-    "XAG-USD": ("OANDA", "XAGUSD"),
-    "XPT": ("OANDA", "XPTUSD"),
-    "XPT-USD": ("OANDA", "XPTUSD"),
-    "XPD": ("OANDA", "XPDUSD"),
-    "XPD-USD": ("OANDA", "XPDUSD"),
-    # Energy
-    "BRENT": ("TVC", "UKOIL"),
-    "WTI": ("TVC", "USOIL"),
-}
+# Yahoo Finance symbols for energy futures (USD prices)
+YAHOO_ENERGY_SYMBOLS = {"BRENT": "BZ=F", "WTI": "CL=F"}
 
 
 def banks() -> list[str]:
@@ -105,7 +84,6 @@ class FX(TechnicalMixin, TwitterMixin):
         self._asset = asset
         self._canlidoviz = get_canlidoviz_provider()
         self._dovizcom = get_dovizcom_provider()
-        self._tradingview = get_tradingview_provider()
         self._current_cache: dict[str, Any] | None = None
 
     def _get_tweet_query(self) -> str:
@@ -128,25 +106,18 @@ class FX(TechnicalMixin, TwitterMixin):
             return True
         return False
 
-    def _get_tradingview_symbol(self) -> tuple[str, str] | None:
-        """Get TradingView exchange and symbol for this asset.
-
-        Returns:
-            Tuple of (exchange, symbol) or None if not supported.
-        """
-        asset_upper = self._asset.upper()
-
-        # Check currency map first
-        if asset_upper in TV_CURRENCY_MAP:
-            return TV_CURRENCY_MAP[asset_upper]
-
-        # Check commodity map
-        if self._asset in TV_COMMODITY_MAP:
-            return TV_COMMODITY_MAP[self._asset]
-        if asset_upper in TV_COMMODITY_MAP:
-            return TV_COMMODITY_MAP[asset_upper]
-
-        return None
+    def _yahoo_symbol(self) -> str:
+        """Yahoo Finance symbol for intraday bars."""
+        code = self._asset.upper()
+        if code in YAHOO_ENERGY_SYMBOLS:
+            return YAHOO_ENERGY_SYMBOLS[code]
+        if code in self._canlidoviz.CURRENCY_IDS:
+            return f"{code}TRY=X"
+        # Yahoo has metal futures, but not the spot prices that history() returns.
+        raise ValueError(
+            f"Intraday data not available for {self._asset}. "
+            f"It is supported for currencies and {', '.join(YAHOO_ENERGY_SYMBOLS)}."
+        )
 
     @property
     def asset(self) -> str:
@@ -332,8 +303,9 @@ class FX(TechnicalMixin, TwitterMixin):
                     Ignored if start is provided.
             interval: Data interval. Valid intervals:
                     1m, 5m, 15m, 30m, 1h, 4h, 1d, 1wk, 1mo.
-                    Note: Intraday intervals (1m-4h) use TradingView.
-                    Daily and above use canlidoviz/dovizcom.
+                    Note: Intraday intervals (1m-4h) come from Yahoo Finance and
+                    cover currencies, BRENT and WTI. Daily and above use
+                    canlidoviz/dovizcom.
             start: Start date (string or datetime).
             end: End date (string or datetime). Defaults to today.
 
@@ -351,41 +323,12 @@ class FX(TechnicalMixin, TwitterMixin):
         start_dt = self._parse_date(start) if start else None
         end_dt = self._parse_date(end) if end else None
 
-        # Use TradingView for intraday intervals
-        intraday_intervals = ("1m", "5m", "15m", "30m", "1h", "4h")
-        if interval in intraday_intervals:
-            tv_info = self._get_tradingview_symbol()
-            if tv_info is None:
-                raise ValueError(
-                    f"Intraday data not available for {self._asset}. "
-                    f"Supported currencies: {list(TV_CURRENCY_MAP.keys())}"
-                )
+        if interval in INTRADAY_LIMIT_DAYS:
+            return yahoo_intraday(self._yahoo_symbol(), period, interval, start_dt, end_dt)
 
-            exchange, symbol = tv_info
-            return self._tradingview.get_history(
-                symbol=symbol,
-                period=period,
-                interval=interval,
-                start=start_dt,
-                end=end_dt,
-                exchange=exchange,
-            )
-
-        # Use canlidoviz/dovizcom for daily and above
-        if self._use_canlidoviz():
-            return self._canlidoviz.get_history(
-                asset=self._asset,
-                period=period,
-                start=start_dt,
-                end=end_dt,
-            )
-        else:
-            return self._dovizcom.get_history(
-                asset=self._asset,
-                period=period,
-                start=start_dt,
-                end=end_dt,
-            )
+        provider = self._canlidoviz if self._use_canlidoviz() else self._dovizcom
+        df = provider.get_history(asset=self._asset, period=period, start=start_dt, end=end_dt)
+        return resample_ohlcv(df, interval)
 
     def institution_history(
         self,
@@ -466,25 +409,6 @@ class FX(TechnicalMixin, TwitterMixin):
             except ValueError:
                 continue
         raise ValueError(f"Could not parse date: {date}")
-
-    def _get_ta_symbol_info(self) -> tuple[str, str]:
-        """Get TradingView symbol and screener for TA signals.
-
-        Returns:
-            Tuple of (tv_symbol, screener) for TradingView Scanner API.
-
-        Raises:
-            NotImplementedError: If TA signals not available for this asset.
-        """
-        tv_info = self._get_tradingview_symbol()
-        if tv_info is None:
-            raise NotImplementedError(
-                f"TA signals not available for {self._asset}. "
-                f"Supported currencies: {list(TV_CURRENCY_MAP.keys())}. "
-                f"Supported commodities: {list(TV_COMMODITY_MAP.keys())}."
-            )
-        exchange, symbol = tv_info
-        return (f"{exchange}:{symbol}", "forex")
 
     def __repr__(self) -> str:
         return f"FX('{self._asset}')"
