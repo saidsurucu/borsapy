@@ -11,6 +11,16 @@ from borsapy.cache import TTL
 from borsapy.exceptions import APIError, DataNotAvailableError, TickerNotFoundError
 
 
+def _session_date(timestamp_ms: float) -> datetime:
+    """Convert İş Yatırım's epoch milliseconds to the Istanbul calendar day.
+
+    Many records before 2015 are stamped 23:00 UTC of the previous day, so reading them
+    in the machine's own timezone gives a day too early on a UTC server.
+    """
+    stamp = pd.Timestamp(timestamp_ms, unit="ms", tz="Europe/Istanbul")
+    return stamp.tz_localize(None).normalize().to_pydatetime()
+
+
 class IsYatirimProvider(BaseProvider):
     """
     Provider for real-time stock data and financial statements from İş Yatırım.
@@ -402,9 +412,7 @@ class IsYatirimProvider(BaseProvider):
                 # Parse date from timestamp (milliseconds) - strip time
                 timestamp = item.get("SHHE_TARIH", 0)
                 if timestamp:
-                    dt = datetime.fromtimestamp(timestamp / 1000).replace(
-                        hour=0, minute=0, second=0, microsecond=0
-                    )
+                    dt = _session_date(timestamp)
                 else:
                     continue
 
@@ -484,9 +492,7 @@ class IsYatirimProvider(BaseProvider):
                 # Parse date from timestamp (milliseconds) - strip time
                 timestamp = item.get("SHHE_TARIH", 0)
                 if timestamp:
-                    dt = datetime.fromtimestamp(timestamp / 1000).replace(
-                        hour=0, minute=0, second=0, microsecond=0
-                    )
+                    dt = _session_date(timestamp)
                 else:
                     continue
 
