@@ -165,7 +165,6 @@ from borsapy.market import companies, search_companies
 from borsapy.multi import Tickers, download
 from borsapy.portfolio import Portfolio
 from borsapy.replay import ReplaySession, create_replay
-from borsapy.scanner import ScanResult, TechnicalScanner, scan
 from borsapy.screener import Screener, screen_stocks, screener_criteria, sectors, stock_indices
 from borsapy.search import (
     search,
@@ -208,7 +207,7 @@ from borsapy.ticker import Ticker
 from borsapy.twitter import search_tweets
 from borsapy.viop import VIOP
 
-__version__ = "0.11.0"
+__version__ = "0.12.0"
 __author__ = "Said Surucu"
 
 __all__ = [
@@ -274,10 +273,6 @@ __all__ = [
     "screener_criteria",
     "sectors",
     "stock_indices",
-    # Technical Scanner
-    "TechnicalScanner",
-    "ScanResult",
-    "scan",
     # Technical analysis
     "TechnicalAnalyzer",
     "add_indicators",
