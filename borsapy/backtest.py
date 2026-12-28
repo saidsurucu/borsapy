@@ -278,6 +278,8 @@ class BacktestResult:
             from borsapy.bond import risk_free_rate
 
             rf_annual = risk_free_rate()
+            if rf_annual is None:
+                rf_annual = 0.30
         except Exception:
             rf_annual = 0.30  # Fallback 30%
 
@@ -302,6 +304,8 @@ class BacktestResult:
             from borsapy.bond import risk_free_rate
 
             rf_annual = risk_free_rate()
+            if rf_annual is None:
+                rf_annual = 0.30
         except Exception:
             rf_annual = 0.30
 
