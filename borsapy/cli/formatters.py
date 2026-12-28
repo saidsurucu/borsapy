@@ -179,32 +179,6 @@ def create_search_table(results: list[dict]) -> Table:
     return table
 
 
-def create_scan_table(results: pd.DataFrame) -> Table:
-    """Create a scan results table."""
-    table = Table(title="Scan Results", show_header=True, header_style="bold cyan")
-    table.add_column("Symbol", style="bold")
-    table.add_column("Price", justify="right")
-    table.add_column("Change %", justify="right")
-    table.add_column("RSI", justify="right")
-    table.add_column("Volume", justify="right")
-
-    for _, row in results.head(20).iterrows():
-        # change field is already percent change from scanner API
-        change_pct = row.get("change_percent", row.get("change"))
-        color = get_change_color(change_pct)
-        rsi_val = row.get("rsi", row.get("rsi_14"))
-
-        table.add_row(
-            str(row.get("symbol", row.name if hasattr(row, "name") else "-")),
-            format_number(row.get("close", row.get("price"))),
-            f"[{color}]{format_percent(change_pct)}[/{color}]",
-            format_number(rsi_val, 1) if rsi_val is not None else "-",
-            format_number(row.get("volume"), 0),
-        )
-
-    return table
-
-
 def create_screen_table(results: pd.DataFrame) -> Table:
     """Create a screen results table."""
     table = Table(title="Screen Results", show_header=True, header_style="bold cyan")

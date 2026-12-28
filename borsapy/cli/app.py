@@ -22,7 +22,6 @@ from borsapy.cli.commands import (
     news,
     price,
     quote,
-    scan,
     screen,
     search,
     signals,
@@ -76,7 +75,6 @@ app.command(name="price")(price.price)
 app.command(name="quote")(quote.quote)
 app.command(name="search")(search.search)
 app.command(name="history")(history.history)
-app.command(name="scan")(scan.scan)
 app.command(name="screen")(screen.screen)
 app.command(name="technical")(technical.technical)
 app.command(name="compare")(compare.compare)

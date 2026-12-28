@@ -49,7 +49,6 @@ borsapy watch THYAO GARAN ASELS
 |-------|----------|-------|
 | `technical` | Teknik göstergeler | `borsapy technical THYAO` |
 | `signals` | TradingView TA sinyalleri | `borsapy signals THYAO --interval 1h` |
-| `scan` | Teknik tarama | `borsapy scan "rsi < 30" --index XU030` |
 
 ### Temel Analiz
 
@@ -67,7 +66,6 @@ borsapy watch THYAO GARAN ASELS
 | Komut | Açıklama | Örnek |
 |-------|----------|-------|
 | `screen` | Temel tarama | `borsapy screen --template high_dividend` |
-| `scan` | Teknik tarama | `borsapy scan "macd > signal"` |
 | `compare` | Hisse karşılaştırma | `borsapy compare THYAO PGSUS TAVHL` |
 | `search` | Sembol arama | `borsapy search banka` |
 
@@ -227,35 +225,6 @@ TradingView Scanner API'den BUY/SELL/NEUTRAL sinyalleri.
 - `--all, -a`: Tüm zaman dilimleri için sinyal
 - `--detail, -d`: Oscillator ve MA detayları
 - `--type, -t`: Varlık tipi
-
----
-
-### scan - Teknik Tarama
-
-```bash
-borsapy scan "rsi < 30" --index XU030
-borsapy scan "close > sma_50" --index XU100
-borsapy scan "rsi < 30 and volume > 1000000"
-borsapy scan "macd > signal" --interval 1h
-borsapy scan "sma_20 crosses_above sma_50"
-```
-
-TradingView Scanner API ile teknik koşullara göre tarama.
-
-**Desteklenen Alanlar:**
-- Fiyat: `price`, `close`, `open`, `high`, `low`, `volume`, `change_percent`, `market_cap`
-- RSI: `rsi`, `rsi_7`, `rsi_14`
-- SMA: `sma_5`, `sma_10`, `sma_20`, `sma_50`, `sma_100`, `sma_200`
-- EMA: `ema_5`, `ema_10`, `ema_12`, `ema_20`, `ema_26`, `ema_50`, `ema_100`, `ema_200`
-- MACD: `macd`, `signal`, `histogram`
-- Stokastik: `stoch_k`, `stoch_d`
-- Diğer: `adx`, `bb_upper`, `bb_middle`, `bb_lower`, `atr`, `cci`, `wr`
-
-**Operatörler:**
-- Karşılaştırma: `<`, `>`, `<=`, `>=`, `==`
-- Mantıksal: `and`, `or`
-- Kesişim: `crosses_above`, `crosses_below`, `crosses`
-- Yüzde: `above_pct`, `below_pct`
 
 ---
 
@@ -590,7 +559,6 @@ borsapy economic --period today --country TR
 borsapy watch THYAO GARAN ASELS AKBNK
 
 # Fırsat tarama
-borsapy scan "rsi < 30" --index XU100
 borsapy screen --template high_dividend --index XU030
 ```
 
@@ -612,9 +580,6 @@ borsapy financials THYAO -o json > thyao_financials.json
 ```bash
 # Düşük F/K ve yüksek temettü
 borsapy screen --pe-max 8 --div-min 4 --index XU100
-
-# Oversold + yüksek hacim
-borsapy scan "rsi < 25 and volume > 5000000"
 
 # Analist favorileri
 borsapy screen --rec AL --upside-min 30
