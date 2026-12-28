@@ -948,7 +948,8 @@ class Ticker(TechnicalMixin, TwitterMixin):
         Args:
             quarterly: If True, return quarterly data. If False, return annual.
             financial_group: Financial group code. Use "UFRS" for banks,
-                           "XI_29" for industrial companies. If None, defaults to XI_29.
+                           "XI_29" for industrial companies. If None, XI_29 is
+                           tried first, then UFRS.
             last_n: Number of periods to fetch. None for default (5), int for exact
                     count (e.g. 10 = 10 annual periods), "all" for maximum available.
 
@@ -985,7 +986,8 @@ class Ticker(TechnicalMixin, TwitterMixin):
                        quarter end (Q2 = six months, Q4 = full year).
                        If False, return annual data.
             financial_group: Financial group code. Use "UFRS" for banks,
-                           "XI_29" for industrial companies. If None, defaults to XI_29.
+                           "XI_29" for industrial companies. If None, XI_29 is
+                           tried first, then UFRS.
             last_n: Number of periods to fetch. None for default (5), int for exact
                     count (e.g. 10 = 10 annual periods), "all" for maximum available.
 
@@ -1022,7 +1024,8 @@ class Ticker(TechnicalMixin, TwitterMixin):
                        quarter end (Q2 = six months, Q4 = full year).
                        If False, return annual data.
             financial_group: Financial group code. Use "UFRS" for banks,
-                           "XI_29" for industrial companies. If None, defaults to XI_29.
+                           "XI_29" for industrial companies. If None, XI_29 is
+                           tried first, then UFRS.
             last_n: Number of periods to fetch. None for default (5), int for exact
                     count (e.g. 10 = 10 annual periods), "all" for maximum available.
 
@@ -1121,7 +1124,8 @@ class Ticker(TechnicalMixin, TwitterMixin):
 
         Args:
             financial_group: Financial group code. Use "UFRS" for banks,
-                           "XI_29" for industrial companies. If None, defaults to XI_29.
+                           "XI_29" for industrial companies. If None, XI_29 is
+                           tried first, then UFRS.
 
         Returns:
             DataFrame with a TTM column; empty if required periods are missing.
@@ -1149,7 +1153,8 @@ class Ticker(TechnicalMixin, TwitterMixin):
 
         Args:
             financial_group: Financial group code. Use "UFRS" for banks,
-                           "XI_29" for industrial companies. If None, defaults to XI_29.
+                           "XI_29" for industrial companies. If None, XI_29 is
+                           tried first, then UFRS.
 
         Returns:
             DataFrame with a TTM column; empty if required periods are missing.

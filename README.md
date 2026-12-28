@@ -180,7 +180,7 @@ print(banka.get_income_stmt(quarterly=True, financial_group="UFRS"))
 print(banka.get_ttm_income_stmt(financial_group="UFRS"))
 ```
 
-> **Not**: Sınai şirketler varsayılan olarak `XI_29` formatını kullanır. Bankalar için `financial_group="UFRS"` parametresi gereklidir.
+> **Not**: Sınai şirketler varsayılan olarak `XI_29` formatını kullanır. Parametre verilmezse önce `XI_29`, veri yoksa `UFRS` denenir; bankalar için `financial_group="UFRS"` vermek fazladan isteği önler.
 >
 > UFRS banka formatında nakit akış tablosu (`get_cashflow`) bulunmamaktadır. `get_cashflow(financial_group="UFRS")` çağrısı `DataNotAvailableError` fırlatır.
 >
