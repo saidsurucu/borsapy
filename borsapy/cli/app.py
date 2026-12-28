@@ -5,7 +5,6 @@ Main typer application for borsapy CLI.
 import typer
 
 from borsapy.cli.commands import (
-    auth,
     bonds,
     companies,
     compare,
@@ -24,13 +23,11 @@ from borsapy.cli.commands import (
     quote,
     screen,
     search,
-    signals,
     splits,
     targets,
     tcmb,
     technical,
     viop,
-    watch,
 )
 
 app = typer.Typer(
@@ -70,7 +67,6 @@ def main(
 
 
 # Register subcommands
-app.add_typer(auth.app, name="auth")
 app.command(name="price")(price.price)
 app.command(name="quote")(quote.quote)
 app.command(name="search")(search.search)
@@ -78,7 +74,6 @@ app.command(name="history")(history.history)
 app.command(name="screen")(screen.screen)
 app.command(name="technical")(technical.technical)
 app.command(name="compare")(compare.compare)
-app.command(name="watch")(watch.watch)
 app.command(name="economic")(economic.economic)
 
 # New commands
@@ -95,7 +90,6 @@ app.command(name="fund")(fund.fund)
 app.command(name="eurobond")(eurobond.eurobond)
 app.command(name="index")(index_cmd.index)
 app.command(name="financials")(financials.financials)
-app.command(name="signals")(signals.signals)
 app.command(name="holders")(holders.holders)
 app.command(name="targets")(targets.targets)
 app.command(name="fx-rates")(fx_rates.fx_rates)

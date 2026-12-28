@@ -575,7 +575,7 @@ class TestReplayIntegration:
     """Integration tests for replay (require network)."""
 
     def test_replay_real_data(self):
-        """Test replay with real data from TradingView."""
+        """Test replay with real price data."""
         from borsapy.replay import create_replay
 
         try:

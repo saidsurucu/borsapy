@@ -1,6 +1,6 @@
 """İş Yatırım provider for real-time prices and financial statements."""
 
-import warnings
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from typing import Any
 
@@ -74,11 +74,7 @@ class IsYatirimProvider(BaseProvider):
 
     def get_realtime_quote(self, symbol: str) -> dict[str, Any]:
         """
-        Get real-time quote for a symbol using OneEndeks API.
-
-        .. deprecated::
-            This method is deprecated since v0.5.1. Use TradingView provider
-            via ``bp.Ticker(symbol).info`` or ``bp.TradingViewStream()`` instead.
+        Get the current quote of a stock or index from the OneEndeks API.
 
         Args:
             symbol: Stock symbol (e.g., "THYAO", "GARAN").
@@ -98,12 +94,6 @@ class IsYatirimProvider(BaseProvider):
             - change_percent: Price change percentage
             - update_time: Last update time
         """
-        warnings.warn(
-            "get_realtime_quote is deprecated since v0.5.1. "
-            "Use TradingView provider via bp.Ticker(symbol).info or bp.TradingViewStream() instead.",
-            DeprecationWarning,
-            stacklevel=2,
-        )
         symbol = symbol.upper().replace(".IS", "").replace(".E", "")
 
         cache_key = f"isyatirim:quote:{symbol}"
@@ -135,171 +125,96 @@ class IsYatirimProvider(BaseProvider):
 
         return result
 
-    def get_index_history(
+    def get_closes(
         self,
-        index_code: str,
-        start: datetime | None = None,
-        end: datetime | None = None,
-    ) -> pd.DataFrame:
+        symbol: str,
+        start: datetime | pd.Timestamp,
+        end: datetime | pd.Timestamp,
+        sessions: pd.DatetimeIndex | None = None,
+    ) -> pd.Series:
         """
-        Get historical data for an index.
+        Get daily closes of a stock or index from the site's chart endpoint.
 
-        .. deprecated::
-            This method is deprecated since v0.5.1. Use TradingView provider
-            via ``bp.Index(index_code).history()`` instead.
+        Stock closes are adjusted for splits, rights issues and dividends. The last point
+        can be an intraday price.
 
         Args:
-            index_code: Index code (e.g., "XU100", "XU030", "XBANK").
-            start: Start date.
-            end: End date.
+            symbol: Stock or index symbol.
+            start: First day.
+            end: Last day.
+            sessions: Days that are expected in the result. The endpoint sometimes returns
+                only a few days of a window and keeps doing so for that exact window, so
+                months with missing days are asked again with shifted windows.
 
         Returns:
-            DataFrame with columns: Open, High, Low, Close, Volume.
-
-        Note:
-            This endpoint returns only a single price value per timestamp,
-            so Open, High, Low, and Close are all the same value.
+            Closes indexed by midnight Istanbul time.
         """
-        warnings.warn(
-            "get_index_history is deprecated since v0.5.1. "
-            "Use TradingView provider via bp.Index(index_code).history() instead.",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        index_code = index_code.upper()
+        first = pd.Timestamp(start).tz_localize(None).normalize()
+        last = pd.Timestamp(end).tz_localize(None).normalize()
 
-        # Default date range
-        if end is None:
-            end = datetime.now()
-        if start is None:
-            from datetime import timedelta
+        parts = [
+            self._fetch_closes(
+                symbol, max(first, pd.Timestamp(year, 1, 1)), min(last, pd.Timestamp(year, 12, 31))
+            )
+            for year in range(first.year, last.year + 1)
+        ]
+        if sessions is not None:
+            expected = sessions[
+                (sessions.tz_localize(None) >= first) & (sessions.tz_localize(None) <= last)
+            ]
+            for shift in range(4):
+                found = pd.concat(parts).index
+                missing = expected.difference(found).tz_localize(None)
+                months = missing.to_period("M").unique()
+                if len(months) == 0:
+                    break
+                margin = pd.Timedelta(days=shift)
+                windows = [
+                    (month.start_time - margin, month.end_time.normalize() + margin)
+                    for month in months
+                ]
+                with ThreadPoolExecutor(max_workers=4) as pool:
+                    parts += pool.map(lambda window: self._fetch_closes(symbol, *window), windows)
 
-            start = end - timedelta(days=365)
+        closes = pd.concat(parts)
+        closes = closes[~closes.index.duplicated(keep="last")].sort_index()
+        days = closes.index.tz_localize(None)
+        return closes[(days >= first) & (days <= last)]
 
-        start_str = start.strftime("%Y%m%d%H%M%S")
-        end_str = end.strftime("%Y%m%d%H%M%S")
-
-        cache_key = f"isyatirim:index_history:{index_code}:{start_str}:{end_str}"
+    def _fetch_closes(self, symbol: str, start: pd.Timestamp, end: pd.Timestamp) -> pd.Series:
+        """Fetch one window of daily closes."""
+        cache_key = f"isyatirim:closes:{symbol}:{start:%Y%m%d}:{end:%Y%m%d}"
         cached = self._cache_get(cache_key)
         if cached is not None:
             return cached
 
-        url = f"{self.BASE_URL}/ChartData.aspx/IndexHistoricalAll"
-
         params = {
-            "endeks": index_code,
+            "endeks": symbol,
             "period": "1440",
-            "from": start_str,
-            "to": end_str,
+            "from": f"{start:%Y%m%d}000000",
+            "to": f"{end:%Y%m%d}235959",
         }
-
         headers = {
             "Referer": "https://www.isyatirim.com.tr/tr-tr/analiz/Sayfalar/default.aspx"
         }
-
         try:
-            response = self._get(url, params=params, headers=headers)
+            response = self._get(
+                f"{self.BASE_URL}/ChartData.aspx/IndexHistoricalAll", params=params, headers=headers
+            )
             data = response.json()
         except Exception as e:
-            raise APIError(f"Failed to fetch index history for {index_code}: {e}") from e
+            raise APIError(f"Failed to fetch closes for {symbol}: {e}") from e
 
-        if not data:
-            raise DataNotAvailableError(f"No data for index: {index_code}")
-
-        df = self._parse_index_history(data)
-        self._cache_set(cache_key, df, TTL.OHLCV_HISTORY)
-
-        return df
-
-    def _parse_index_history(self, data: dict[str, Any] | list) -> pd.DataFrame:
-        """Parse index history response into DataFrame."""
-        records = []
-
-        history_data = data
-        if isinstance(data, dict):
-             history_data = data.get("data", [])
-
-        if not history_data or not isinstance(history_data, list):
-             return pd.DataFrame()
-
-        for item in history_data:
-            try:
-                if isinstance(item, list) and len(item) >= 2:
-                    timestamp = float(item[0])
-                    value = float(item[1])
-
-                    if not timestamp:
-                        continue
-
-                    dt = datetime.fromtimestamp(timestamp / 1000)
-
-                    records.append({
-                        "Date": dt,
-                        "Open": value,
-                        "High": value,
-                        "Low": value,
-                        "Close": value,
-                        "Volume": 0
-                    })
-                    continue
-
-                date_str = item.get("date", "")
-                if date_str:
-                    dt = datetime.strptime(date_str[:10], "%Y-%m-%d")
-                else:
-                    continue
-
-                records.append(
-                    {
-                        "Date": dt,
-                        "Open": float(item.get("open", 0)),
-                        "High": float(item.get("high", 0)),
-                        "Low": float(item.get("low", 0)),
-                        "Close": float(item.get("close", 0)),
-                        "Volume": int(item.get("volume", 0)),
-                    }
-                )
-            except (ValueError, TypeError):
-                continue
-
-        df = pd.DataFrame(records)
-        if not df.empty:
-            df.set_index("Date", inplace=True)
-            df.sort_index(inplace=True)
-
-        return df
-
-    def get_index_info(self, index_code: str) -> dict[str, Any]:
-        """
-        Get current information for an index.
-
-        .. deprecated::
-            This method is deprecated since v0.5.1. Use TradingView provider
-            via ``bp.Index(index_code).info`` instead.
-
-        Args:
-            index_code: Index code (e.g., "XU100").
-
-        Returns:
-            Dictionary with index information.
-        """
-        warnings.warn(
-            "get_index_info is deprecated since v0.5.1. "
-            "Use TradingView provider via bp.Index(index_code).info instead.",
-            DeprecationWarning,
-            stacklevel=2,
+        points = (data.get("data") if isinstance(data, dict) else data) or []
+        closes = pd.Series(
+            [float(value) for _, value in points],
+            index=pd.DatetimeIndex(
+                pd.to_datetime([stamp for stamp, _ in points], unit="ms", utc=True)
+            ).tz_convert("Europe/Istanbul").normalize(),
+            dtype=float,
         )
-        index_code = index_code.upper()
-
-        if index_code not in self.INDICES:
-            raise TickerNotFoundError(f"Unknown index: {index_code}")
-
-        # Use the same quote endpoint for indices
-        quote = self.get_realtime_quote(index_code)
-        quote["name"] = self.INDICES.get(index_code, index_code)
-        quote["type"] = "index"
-
-        return quote
+        self._cache_set(cache_key, closes, TTL.OHLCV_HISTORY)
+        return closes
 
     def _get_session_for_stock(self, symbol: str) -> None:
         """Initialize session by visiting stock page to get cookies."""

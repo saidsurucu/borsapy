@@ -12,7 +12,7 @@ import pandas as pd
 from borsapy.cache import TTL, get_cache
 from borsapy.exceptions import AuthenticationError
 
-# Module-level auth storage (same pattern as tradingview.py)
+# Module-level auth storage
 _twitter_credentials: dict | None = None
 
 

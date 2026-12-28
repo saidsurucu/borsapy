@@ -129,8 +129,6 @@ class BacktestResult:
     """
     Comprehensive backtest results with performance metrics.
 
-    Follows TradingView/Mathieu2301 result format for familiarity.
-
     Attributes:
         symbol: Traded symbol.
         period: Test period (e.g., "1y").
@@ -400,7 +398,6 @@ class BacktestResult:
         """
         Export results to dictionary.
 
-        Compatible with TradingView/Mathieu2301 format.
         """
         return {
             # Identification

@@ -143,12 +143,11 @@ class BtcTurkProvider(BaseProvider):
             response.raise_for_status()
             data = response.json()
 
-            # Graph API returns TradingView format
             status = data.get("s", "error")
             if status != "ok":
                 raise DataNotAvailableError(f"No data available for {pair}")
 
-            # Parse TradingView format
+            # Parallel arrays: t, o, h, l, c, v
             timestamps = data.get("t", [])
             opens = data.get("o", [])
             highs = data.get("h", [])
