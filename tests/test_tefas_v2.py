@@ -565,3 +565,29 @@ class TestScreenFunds:
         assert funds[-1]["return_1y"] is None
         assert len(provider.screen_funds(limit=5)) == 5
         assert len(provider.screen_funds(min_return_1y=-5)) == 80
+
+
+@pytest.mark.parametrize("method", ["_post_json_v2", "_post_json"])
+class TestDroppedConnection:
+    DROPPED = httpx.RemoteProtocolError("Server disconnected without sending a response.")
+
+    @pytest.fixture(autouse=True)
+    def no_waiting(self, monkeypatch):
+        monkeypatch.setattr("borsapy._providers.tefas.time.sleep", lambda seconds: None)
+
+    def test_is_retried(self, method):
+        reset = httpx.ReadError("reset")
+        provider = _make_provider([self.DROPPED, reset, _mock_response(_envelope([{"a": 1}]))])
+        assert getattr(provider, method)("x", {}, "x")
+        assert provider._client.post.call_count == 3
+
+    def test_raises_after_three_attempts(self, method):
+        provider = _make_provider([self.DROPPED] * 3)
+        with pytest.raises(APIError, match="dropped the connection"):
+            getattr(provider, method)("x", {}, "x")
+
+    def test_timeout_is_not_retried(self, method):
+        provider = _make_provider([httpx.ReadTimeout("slow")])
+        with pytest.raises(httpx.ReadTimeout):
+            getattr(provider, method)("x", {}, "x")
+        assert provider._client.post.call_count == 1

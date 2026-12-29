@@ -17,6 +17,10 @@ from borsapy.exceptions import APIError, DataNotAvailableError, InvalidPeriodErr
 # Disable SSL warnings for TEFAS
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
+# TEFAS now and then drops a connection without answering. Every request here only reads,
+# so it is safe to repeat. Timeouts are left out: three in a row would take 90 seconds.
+_DROPPED = (httpx.NetworkError, httpx.RemoteProtocolError)
+
 # Asset-type code -> Turkish label, for the ``dagilimSiraliGetirT`` endpoint.
 #
 # These were NOT transcribed from the abbreviations the retired
@@ -229,14 +233,19 @@ class TEFASProvider(BaseProvider):
 
         TEFAS WAF intermittently returns empty bodies or HTML maintenance
         pages with HTTP 200. Retries with exponential backoff (0.5s, 1s, 2s)
-        when :meth:`_safe_json` detects such non-JSON responses.
+        when :meth:`_safe_json` detects such non-JSON responses, and when the
+        connection is dropped.
         """
         last_error: APIError | None = None
         for attempt in range(max_retries):
             if attempt > 0:
                 time.sleep(0.5 * (2 ** (attempt - 1)))
 
-            response = self._client.post(url, data=data, headers=headers)
+            try:
+                response = self._client.post(url, data=data, headers=headers)
+            except _DROPPED as e:
+                last_error = APIError(f"TEFAS {endpoint} dropped the connection: {e}")
+                continue
             response.raise_for_status()
             try:
                 return self._safe_json(response, endpoint)
@@ -292,9 +301,11 @@ class TEFASProvider(BaseProvider):
                 time.sleep(rate_limit_backoff if rate_limited else 0.5 * (2 ** (attempt - 1)))
 
             rate_limited = False
-            response = self._client.post(
-                url, json=payload, headers=headers,
-            )
+            try:
+                response = self._client.post(url, json=payload, headers=headers)
+            except _DROPPED as e:
+                last_error = APIError(f"TEFAS {endpoint_label} dropped the connection: {e}")
+                continue
 
             # TEFAS answers bursts with HTTP 429 and a ~240-byte body. Left to
             # raise_for_status this escapes as an HTTPStatusError that no caller
