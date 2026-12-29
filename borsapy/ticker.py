@@ -2,6 +2,7 @@
 
 import logging
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from functools import cached_property
 from typing import Any
@@ -137,32 +138,9 @@ class FastInfo:
         if self._data is not None:
             return self._data
 
-        # Get basic quote info
+        # The same figures as in info, so both share one set of requests.
         info = self._ticker.info
-
-        metrics = self._ticker._company_metrics()
-
-        # Calculate 52-week high/low and moving averages from history
-        year_high = None
-        year_low = None
-        fifty_day_avg = None
-        two_hundred_day_avg = None
-
-        try:
-            hist = self._ticker.history(period="1y")
-            if not hist.empty:
-                year_high, year_low = _year_range(hist)
-                if len(hist) >= 50:
-                    fifty_day_avg = float(hist["Close"].tail(50).mean())
-                if len(hist) >= 200:
-                    two_hundred_day_avg = float(hist["Close"].tail(200).mean())
-        except Exception:
-            pass
-
-        # Calculate shares from market cap and price
-        shares = None
-        if metrics.get("market_cap") and info.get("last"):
-            shares = int(metrics["market_cap"] / info["last"])
+        extended = info._load_extended()
 
         self._data = {
             "currency": "TRY",
@@ -175,18 +153,16 @@ class FastInfo:
             "previous_close": info.get("close"),
             "volume": info.get("volume"),
             "amount": info.get("amount"),
-            "market_cap": metrics.get("market_cap"),
-            "shares": shares,
-            "pe_ratio": metrics.get("pe_ratio"),
-            "pb_ratio": metrics.get("pb_ratio"),
-            "year_high": year_high,
-            "year_low": year_low,
-            "fifty_day_average": round(fifty_day_avg, 2) if fifty_day_avg else None,
-            "two_hundred_day_average": (
-                round(two_hundred_day_avg, 2) if two_hundred_day_avg else None
-            ),
-            "free_float": metrics.get("free_float"),
-            "foreign_ratio": metrics.get("foreign_ratio"),
+            "market_cap": extended["marketCap"],
+            "shares": extended["sharesOutstanding"],
+            "pe_ratio": extended["trailingPE"],
+            "pb_ratio": extended["priceToBook"],
+            "year_high": extended["fiftyTwoWeekHigh"],
+            "year_low": extended["fiftyTwoWeekLow"],
+            "fifty_day_average": extended["fiftyDayAverage"],
+            "two_hundred_day_average": extended["twoHundredDayAverage"],
+            "free_float": extended["floatShares"],
+            "foreign_ratio": extended["foreignRatio"],
         }
 
         return self._data
@@ -227,9 +203,10 @@ class EnrichedInfo:
     """
     Lazy-loading info dictionary with yfinance-compatible field names.
 
-    Provides dict-like access to ticker information with three lazy-loaded groups:
+    Provides dict-like access to ticker information with four lazy-loaded groups:
     - Basic fields (from the İş Yatırım quote): last, open, high, low, close, volume, amount
     - Extended fields (from İş Yatırım + calculations): marketCap, trailingPE, etc.
+    - Company fields (from KAP): sector, industry, website, longBusinessSummary
     - Dividend fields (calculated): dividendYield, exDividendDate
 
     yfinance aliases are supported for common field names:
@@ -284,9 +261,6 @@ class EnrichedInfo:
         "currency",
         "exchange",
         "timezone",
-        "sector",
-        "industry",
-        "website",
         "marketCap",
         "sharesOutstanding",
         "trailingPE",
@@ -299,6 +273,12 @@ class EnrichedInfo:
         "fiftyTwoWeekLow",
         "fiftyDayAverage",
         "twoHundredDayAverage",
+    ]
+
+    _COMPANY_KEYS = [
+        "sector",
+        "industry",
+        "website",
         "longBusinessSummary",
     ]
 
@@ -313,6 +293,7 @@ class EnrichedInfo:
         self._ticker = ticker
         self._basic_data: dict[str, Any] | None = None
         self._extended_data: dict[str, Any] | None = None
+        self._company_data: dict[str, Any] | None = None
         self._dividend_data: dict[str, Any] | None = None
 
     def _load_basic(self) -> dict[str, Any]:
@@ -326,14 +307,21 @@ class EnrichedInfo:
         if self._extended_data is not None:
             return self._extended_data
 
+        # The quote goes first: the history needs it too, and an unknown symbol stops here.
         basic = self._load_basic()
 
-        metrics = self._ticker._company_metrics()
+        # İş Yatırım's company page can take tens of seconds; do not queue behind it.
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            pending_metrics = pool.submit(self._ticker._company_metrics)
+            try:
+                hist = self._ticker.history(period="1y")
+            except Exception:
+                hist = pd.DataFrame()
+        metrics = pending_metrics.result()
 
         # Calculate 52-week and moving averages
         year_high = year_low = fifty_avg = two_hundred_avg = None
         try:
-            hist = self._ticker.history(period="1y")
             if not hist.empty:
                 year_high, year_low = _year_range(hist)
                 if len(hist) >= 50:
@@ -348,23 +336,10 @@ class EnrichedInfo:
         if metrics.get("market_cap") and basic.get("last"):
             shares = int(metrics["market_cap"] / basic["last"])
 
-        # Get company details from KAP (sector, market, website, businessSummary)
-        kap_details = {}
-        if not self._ticker._is_index:
-            try:
-                kap_details = get_kap_provider().get_company_details(
-                    self._ticker._symbol
-                )
-            except Exception:
-                pass
-
         self._extended_data = {
             "currency": "TRY",
             "exchange": "BIST",
             "timezone": "Europe/Istanbul",
-            "sector": kap_details.get("sector"),
-            "industry": kap_details.get("sector"),  # KAP has single level
-            "website": kap_details.get("website"),
             "marketCap": metrics.get("market_cap"),
             "sharesOutstanding": shares,
             "trailingPE": metrics.get("pe_ratio"),
@@ -377,10 +352,29 @@ class EnrichedInfo:
             "fiftyTwoWeekLow": year_low,
             "fiftyDayAverage": fifty_avg,
             "twoHundredDayAverage": two_hundred_avg,
-            "longBusinessSummary": kap_details.get("businessSummary"),
         }
 
         return self._extended_data
+
+    def _load_company(self) -> dict[str, Any]:
+        """Load sector, website and business summary from KAP."""
+        if self._company_data is not None:
+            return self._company_data
+
+        details = {}
+        if not self._ticker._is_index:
+            try:
+                details = get_kap_provider().get_company_details(self._ticker._symbol)
+            except Exception:
+                pass
+
+        self._company_data = {
+            "sector": details.get("sector"),
+            "industry": details.get("sector"),  # KAP has single level
+            "website": details.get("website"),
+            "longBusinessSummary": details.get("businessSummary"),
+        }
+        return self._company_data
 
     def _load_dividends(self) -> dict[str, Any]:
         """Load dividend-related fields."""
@@ -433,20 +427,17 @@ class EnrichedInfo:
     def __getitem__(self, key: str) -> Any:
         resolved_key = self._resolve_key(key)
 
-        # Try basic first (fastest)
+        # Load only the group that holds the key; an unknown key must not load them all.
+        if resolved_key in self._COMPANY_KEYS:
+            return self._load_company()[resolved_key]
+        if resolved_key in self._DIVIDEND_KEYS:
+            return self._load_dividends()[resolved_key]
+
         basic = self._load_basic()
         if resolved_key in basic:
             return basic[resolved_key]
-
-        # Try extended
-        extended = self._load_extended()
-        if resolved_key in extended:
-            return extended[resolved_key]
-
-        # Try dividend fields
-        dividend = self._load_dividends()
-        if resolved_key in dividend:
-            return dividend[resolved_key]
+        if resolved_key in self._EXTENDED_KEYS:
+            return self._load_extended()[resolved_key]
 
         raise KeyError(f"Key '{key}' not found in info")
 
@@ -462,6 +453,7 @@ class EnrichedInfo:
         all_keys = (
             self._BASIC_KEYS
             + self._EXTENDED_KEYS
+            + self._COMPANY_KEYS
             + self._DIVIDEND_KEYS
             + list(self._YFINANCE_ALIASES.keys())
         )
@@ -472,6 +464,7 @@ class EnrichedInfo:
         result = {}
         result.update(self._load_basic())
         result.update(self._load_extended())
+        result.update(self._load_company())
         result.update(self._load_dividends())
         return iter(result.items())
 
@@ -480,6 +473,7 @@ class EnrichedInfo:
         result = {}
         result.update(self._load_basic())
         result.update(self._load_extended())
+        result.update(self._load_company())
         result.update(self._load_dividends())
         return iter(result.values())
 
@@ -493,6 +487,7 @@ class EnrichedInfo:
         return (
             resolved_key in self._BASIC_KEYS
             or resolved_key in self._EXTENDED_KEYS
+            or resolved_key in self._COMPANY_KEYS
             or resolved_key in self._DIVIDEND_KEYS
             or key in self._YFINANCE_ALIASES
         )
@@ -500,7 +495,10 @@ class EnrichedInfo:
     def __len__(self) -> int:
         """Return number of fields."""
         return (
-            len(self._BASIC_KEYS) + len(self._EXTENDED_KEYS) + len(self._DIVIDEND_KEYS)
+            len(self._BASIC_KEYS)
+            + len(self._EXTENDED_KEYS)
+            + len(self._COMPANY_KEYS)
+            + len(self._DIVIDEND_KEYS)
         )
 
     def __repr__(self) -> str:
@@ -513,6 +511,7 @@ class EnrichedInfo:
         result = {}
         result.update(self._load_basic())
         result.update(self._load_extended())
+        result.update(self._load_company())
         result.update(self._load_dividends())
         return result
 
