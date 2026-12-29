@@ -224,27 +224,22 @@ class IsYatirimProvider(BaseProvider):
         self._cache_set(cache_key, closes, TTL.OHLCV_HISTORY)
         return closes
 
-    def _get_session_for_stock(self, symbol: str) -> None:
-        """Initialize session by visiting stock page to get cookies."""
-        stock_page_url = f"https://www.isyatirim.com.tr/tr-tr/analiz/hisse/Sayfalar/sirket-karti.aspx?hisse={symbol}"
-        try:
-            # Just make a GET request to establish session cookies
-            self._client.get(stock_page_url, timeout=10)
-        except Exception:
-            pass  # Ignore errors, we'll try the API anyway
-
     def _fetch_sermaye_data(self, symbol: str) -> dict:
         """
         Fetch dividend and capital increase data from İş Yatırım API.
 
-        Returns combined data with both temettuList and sermayeList.
+        Dividends, capital increases and the recommendation all come from this one
+        response, so it is fetched once. For companies on record the service can take
+        more than ten seconds to answer.
         """
         import json
 
         symbol = symbol.upper().replace(".IS", "").replace(".E", "")
 
-        # First establish session to get ASP.NET_SessionId cookie
-        self._get_session_for_stock(symbol)
+        cache_key = f"isyatirim:sermaye:{symbol}"
+        cached = self._cache_get(cache_key)
+        if cached is not None:
+            return cached
 
         url = f"{self.STOCK_INFO_URL}/GetSermayeArttirimlari"
 
@@ -269,11 +264,13 @@ class IsYatirimProvider(BaseProvider):
         })
 
         try:
-            response = self._client.post(url, content=payload, headers=headers, timeout=15)
+            response = self._client.post(url, content=payload, headers=headers, timeout=30)
             response.raise_for_status()
-            return response.json()
+            data = response.json()
         except Exception as e:
-            raise APIError(f"Failed to fetch sermaye data for {symbol}: {e}") from e
+            raise APIError(f"Failed to fetch sermaye data for {symbol}: {e!r}") from e
+        self._cache_set(cache_key, data, TTL.FINANCIAL_STATEMENTS)
+        return data
 
     def get_dividends(self, symbol: str) -> pd.DataFrame:
         """

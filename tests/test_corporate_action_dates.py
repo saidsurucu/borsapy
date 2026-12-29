@@ -2,10 +2,12 @@
 
 import json
 import time
+from unittest.mock import MagicMock
 
 import pytest
 
 from borsapy._providers.isyatirim import IsYatirimProvider
+from borsapy.cache import Cache
 from borsapy.exceptions import APIError
 
 # (SHHE_TARIH, Istanbul day): 23:00 UTC in winter and summer, and 00:00 UTC.
@@ -66,3 +68,14 @@ def test_failed_request_is_not_an_empty_history(monkeypatch):
     for method in (provider.get_dividends, provider.get_capital_increases):
         with pytest.raises(APIError):
             method("THYAO")
+
+
+def test_one_request_serves_dividends_and_increases():
+    provider = IsYatirimProvider()
+    provider._cache = Cache()
+    provider._client = MagicMock()
+    provider._client.post.return_value.json.return_value = _response("04", SHHE_NAKIT_TM_ORAN=1.0)
+    assert len(provider.get_dividends("THYAO")) == len(STAMPS)
+    assert provider.get_capital_increases("THYAO").empty
+    assert provider._client.post.call_count == 1
+    provider._client.get.assert_not_called()
