@@ -1,5 +1,6 @@
 """Ticker class for stock data - yfinance-like API."""
 
+import logging
 from collections.abc import Iterator
 from datetime import datetime, timedelta
 from functools import cached_property
@@ -11,6 +12,8 @@ from borsapy._providers.bist_prices import get_bist_price_provider
 from borsapy._providers.kap import get_kap_provider
 from borsapy.technical import TechnicalMixin
 from borsapy.twitter import TwitterMixin, _build_stock_query
+
+logger = logging.getLogger(__name__)
 
 
 def _compute_adj_close(
@@ -137,13 +140,7 @@ class FastInfo:
         # Get basic quote info
         info = self._ticker.info
 
-        # Get company metrics from İş Yatırım
-        try:
-            metrics = self._ticker._get_isyatirim().get_company_metrics(
-                self._ticker._symbol
-            )
-        except Exception:
-            metrics = {}
+        metrics = self._ticker._company_metrics()
 
         # Calculate 52-week high/low and moving averages from history
         year_high = None
@@ -331,13 +328,7 @@ class EnrichedInfo:
 
         basic = self._load_basic()
 
-        # Get İş Yatırım metrics
-        try:
-            metrics = self._ticker._get_isyatirim().get_company_metrics(
-                self._ticker._symbol
-            )
-        except Exception:
-            metrics = {}
+        metrics = self._ticker._company_metrics()
 
         # Calculate 52-week and moving averages
         year_high = year_low = fifty_avg = two_hundred_avg = None
@@ -358,12 +349,14 @@ class EnrichedInfo:
             shares = int(metrics["market_cap"] / basic["last"])
 
         # Get company details from KAP (sector, market, website, businessSummary)
-        try:
-            kap_details = get_kap_provider().get_company_details(
-                self._ticker._symbol
-            )
-        except Exception:
-            kap_details = {}
+        kap_details = {}
+        if not self._ticker._is_index:
+            try:
+                kap_details = get_kap_provider().get_company_details(
+                    self._ticker._symbol
+                )
+            except Exception:
+                pass
 
         self._extended_data = {
             "currency": "TRY",
@@ -558,6 +551,22 @@ class Ticker(TechnicalMixin, TwitterMixin):
     def _get_tweet_query(self) -> str:
         return _build_stock_query(self._symbol)
 
+    @property
+    def _is_index(self) -> bool:
+        """Index codes start with X, and no stock code does."""
+        return self._symbol.startswith("X")
+
+    def _company_metrics(self) -> dict[str, Any]:
+        """Market cap, multiples and free float; empty for an index or if unreachable."""
+        if self._is_index:
+            # İş Yatırım's company page has nothing on an index and can hang on its code.
+            return {}
+        try:
+            return self._get_isyatirim().get_company_metrics(self._symbol)
+        except Exception as e:
+            logger.warning("Could not get the company metrics of %s: %s", self._symbol, e)
+            return {}
+
     def _get_isyatirim(self):
         """Lazy load İş Yatırım provider for financial statements."""
         if self._isyatirim is None:
@@ -732,12 +741,8 @@ class Ticker(TechnicalMixin, TwitterMixin):
             df = self._add_actions_to_history(df)
 
         if auto_adjust and not df.empty and "Close" in df.columns:
-            try:
-                divs = self.dividends
-            except Exception:
-                divs = pd.DataFrame()
             df = df.copy()
-            df["Adj Close"] = _compute_adj_close(df["Close"], divs)
+            df["Adj Close"] = _compute_adj_close(df["Close"], self.dividends)
 
         return df
 
@@ -756,43 +761,33 @@ class Ticker(TechnicalMixin, TwitterMixin):
         df["Dividends"] = 0.0
         df["Stock Splits"] = 0.0
 
-        # Get dividends
-        try:
-            divs = self.dividends
-            if not divs.empty:
-                for div_date, row in divs.iterrows():
-                    # Use date() for timezone-agnostic comparison
-                    div_date_only = pd.Timestamp(div_date).date()
-                    for idx in df.index:
-                        idx_date_only = pd.Timestamp(idx).date()
-                        if div_date_only == idx_date_only:
-                            df.loc[idx, "Dividends"] = row.get("Amount", 0)
-                            break
-        except Exception:
-            pass
+        # Get dividends. A failed request raises: zeros would say that none were paid.
+        for div_date, row in self.dividends.iterrows():
+            # Use date() for timezone-agnostic comparison
+            div_date_only = pd.Timestamp(div_date).date()
+            for idx in df.index:
+                idx_date_only = pd.Timestamp(idx).date()
+                if div_date_only == idx_date_only:
+                    df.loc[idx, "Dividends"] = row.get("Amount", 0)
+                    break
 
         # Get stock splits (capital increases)
-        try:
-            splits = self.splits
-            if not splits.empty:
-                for split_date, row in splits.iterrows():
-                    # Use date() for timezone-agnostic comparison
-                    split_date_only = pd.Timestamp(split_date).date()
-                    # Calculate split ratio
-                    # BonusFromCapital + BonusFromDividend = total bonus percentage
-                    bonus_pct = row.get("BonusFromCapital", 0) + row.get(
-                        "BonusFromDividend", 0
-                    )
-                    if bonus_pct > 0:
-                        # Convert percentage to split ratio (e.g., 20% bonus = 1.2 split)
-                        split_ratio = 1 + (bonus_pct / 100)
-                        for idx in df.index:
-                            idx_date_only = pd.Timestamp(idx).date()
-                            if split_date_only == idx_date_only:
-                                df.loc[idx, "Stock Splits"] = split_ratio
-                                break
-        except Exception:
-            pass
+        for split_date, row in self.splits.iterrows():
+            # Use date() for timezone-agnostic comparison
+            split_date_only = pd.Timestamp(split_date).date()
+            # Calculate split ratio
+            # BonusFromCapital + BonusFromDividend = total bonus percentage
+            bonus_pct = row.get("BonusFromCapital", 0) + row.get(
+                "BonusFromDividend", 0
+            )
+            if bonus_pct > 0:
+                # Convert percentage to split ratio (e.g., 20% bonus = 1.2 split)
+                split_ratio = 1 + (bonus_pct / 100)
+                for idx in df.index:
+                    idx_date_only = pd.Timestamp(idx).date()
+                    if split_date_only == idx_date_only:
+                        df.loc[idx, "Stock Splits"] = split_ratio
+                        break
 
         return df
 
@@ -802,11 +797,7 @@ class Ticker(TechnicalMixin, TwitterMixin):
 
         Prices are split-adjusted by default. This method uses the splits data from İş Yatırım to reverse the adjustments.
         """
-        try:
-            splits = self.splits
-        except Exception:
-            return df
-
+        splits = self.splits[self.splits.index.notna()]
         if splits.empty:
             return df
 
@@ -867,6 +858,8 @@ class Ticker(TechnicalMixin, TwitterMixin):
             2025-09-02     3.442    344.20   292.57  4750000000.0
             2025-06-16     3.442    344.20   292.57  4750000000.0
         """
+        if self._is_index:
+            return pd.DataFrame(columns=["Amount", "GrossRate", "NetRate", "TotalDividend"])
         return self._get_isyatirim().get_dividends(self._symbol)
 
     @cached_property
@@ -894,6 +887,10 @@ class Ticker(TechnicalMixin, TwitterMixin):
             2013-06-26  1380000000.0         0.0             15.00               0.0
             2011-07-11  1200000000.0         0.0              0.00              20.0
         """
+        if self._is_index:
+            return pd.DataFrame(
+                columns=["Capital", "RightsIssue", "BonusFromCapital", "BonusFromDividend"]
+            )
         return self._get_isyatirim().get_capital_increases(self._symbol)
 
     @cached_property
@@ -915,7 +912,7 @@ class Ticker(TechnicalMixin, TwitterMixin):
             2013-06-26      0.000   15.0
         """
         dividends = self.dividends
-        splits = self.splits
+        splits = self.splits[self.splits.index.notna()]
 
         # Merge on index (Date)
         if dividends.empty and splits.empty:
@@ -1349,7 +1346,9 @@ class Ticker(TechnicalMixin, TwitterMixin):
             {'current': 268.5, 'low': 388.0, 'high': 580.0, 'mean': 474.49,
              'median': 465.0, 'numberOfAnalysts': 19}
         """
-        return self._get_hedeffiyat().get_price_targets(self._symbol)
+        targets = dict(self._get_hedeffiyat().get_price_targets(self._symbol))
+        targets["current"] = self.info.get("last")
+        return targets
 
     @cached_property
     def earnings_dates(self) -> pd.DataFrame:

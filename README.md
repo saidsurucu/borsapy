@@ -1676,7 +1676,7 @@ ev = bp.EVDS()
 ev.search("dolar")                           # her yerde (varsayılan)
 ev.search("dolar", scope="datagroups")       # sadece veri grubu adlarında
 ev.search("inflation", lang="en")            # İngilizce başlıklar
-ev.search("kredi faiz", scope="series")      # tüm serilerde (yavaş ilk çağrıda)
+ev.search("kredi faiz", scope="series")      # tüm serilerde (TCMB araması, en çok 100 sonuç)
 
 bp.evds_search("dolar")                       # standalone shortcut
 ```
@@ -1757,7 +1757,7 @@ bp.evds_series(
     formula="level",            # "level"|"pct_change"|"diff"|"yoy_pct"|"yoy_diff"
                                 # |"moving_avg"|"moving_sum"|"yoy_moving_pct"|"yoy_moving_diff"
                                 # veya raw ID "0".."8"
-    decimals=2,
+    decimals=4,
     decimal_separator=".",      # "." (varsayılan) veya "," (TR-locale Excel için)
 )
 ```
@@ -2026,7 +2026,7 @@ df = bp.screen_stocks(roe_min=20, pb_max=2)        # ROE > %20, PD/DD < 2
 
 # Sektör/endeks ile kombine
 df = bp.screen_stocks(sector="Bankacılık", dividend_yield_min=3)
-df = bp.screen_stocks(sector="Holding", pe_max=8)
+df = bp.screen_stocks(sector="Holdingler", pe_max=8)
 ```
 
 ### Mevcut Şablonlar
@@ -2210,7 +2210,7 @@ print(bp.screener_criteria())
 
 # Sektör listesi (53 sektör)
 print(bp.sectors())
-# ['Bankacılık', 'Holding ve Yatırım', 'Enerji', 'Gıda', ...]
+# ['Aracı Kurumlar', 'Bankacılık', 'Bilgisayar Toptancılığı', ...]
 
 # Endeks listesi
 print(bp.stock_indices())

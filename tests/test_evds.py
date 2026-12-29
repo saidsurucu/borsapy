@@ -573,3 +573,37 @@ class TestEVDSRestLive:
             ["TP.DK.USD.A", "TP.DK.EUR.A"], period="1mo", frequency="daily"
         )
         assert isinstance(df, pd.DataFrame)
+
+
+class TestSeriesLookup:
+    TREE = [{"DATAGROUPS": [{"DATAGROUP_CODE": "bie_a"}, {"DATAGROUP_CODE": "bie_b"}]}]
+
+    def _provider(self, hits):
+        provider = EVDSProvider()
+        provider._cache_get = lambda key: None
+        provider._cache_set = lambda *args: None
+        provider.get_categories = MagicMock(return_value=self.TREE)
+        provider.search_server = MagicMock(return_value={"seriler": hits})
+        provider.get_series_list = MagicMock(
+            return_value=[{"SERIE_CODE": "TP_X_1", "FREQUENCY_STR": "HAFTALIK(CUMA)"}]
+        )
+        return provider
+
+    def test_reads_only_the_datagroup_of_the_series(self):
+        provider = self._provider([{"serieCode": "TP.X.1", "dataGroupCode": "bie_b"}])
+        assert provider.find_series("TP.X.1") is not None
+        provider.get_series_list.assert_called_once_with("bie_b")
+
+    def test_unknown_series_does_not_walk_the_catalogue(self):
+        provider = self._provider([])
+        assert provider.find_series("TP.NOPE") is None
+        provider.get_series_list.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "text, frequency",
+    [("HAFTALIK(CUMA)", "weekly"), ("AYDA İKİ KEZ", "biweekly"), ("AYLIK", "monthly")],
+)
+def test_native_frequency(text, frequency):
+    with patch.object(EVDSSeries, "info", new={"FREQUENCY_STR": text}):
+        assert EVDSSeries("TP.X.1").native_frequency == frequency

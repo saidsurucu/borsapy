@@ -27,6 +27,7 @@ from datetime import datetime, timedelta
 
 import pandas as pd
 
+from borsapy._providers.periods import period_start
 from borsapy._providers.tcmb_rates import get_tcmb_rates_provider
 
 
@@ -158,23 +159,12 @@ class TCMB:
         df = df.set_index("date").sort_index()
 
         # Apply period filter if specified
-        if period:
-            end_date = datetime.now()
-            period_map = {
-                "1w": timedelta(days=7),
-                "1mo": timedelta(days=30),
-                "3mo": timedelta(days=90),
-                "6mo": timedelta(days=180),
-                "1y": timedelta(days=365),
-                "2y": timedelta(days=730),
-                "5y": timedelta(days=1825),
-                "10y": timedelta(days=3650),
-            }
-
-            if period.lower() in period_map:
-                start_date = end_date - period_map[period.lower()]
-                df = df[df.index >= start_date]
-            # "max" or unknown period returns all data
+        if period and period.lower() != "max":
+            now = datetime.now()
+            start = (
+                now - timedelta(days=7) if period.lower() == "1w" else period_start(period, now)
+            )
+            df = df[df.index >= start]
 
         return df
 

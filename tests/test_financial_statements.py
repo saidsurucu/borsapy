@@ -7,7 +7,7 @@ import pandas as pd
 import pytest
 
 from borsapy._providers.isyatirim import IsYatirimProvider  # noqa: I001
-from borsapy.exceptions import DataNotAvailableError
+from borsapy.exceptions import APIError, DataNotAvailableError
 
 # =============================================================================
 # Unit Tests: _resolve_last_n
@@ -771,3 +771,51 @@ class TestFinancialGroupFallback:
         with patch.object(self.provider, "_fetch_financial_table", side_effect=side_effect):
             with pytest.raises(DataNotAvailableError):
                 self.provider.get_financial_statements("FAKE1", "income_stmt", last_n=3)
+
+
+def _statement(items, period):
+    provider = IsYatirimProvider.__new__(IsYatirimProvider)
+    value = [{"itemCode": code, "itemDescTr": name, "value1": v} for code, name, v in items]
+    return provider._parse_financial_response({"value": value}, [period], False, "balance_sheet")
+
+
+class TestRepeatedItemNames:
+    """"Finansal Borçlar" is both the short- and the long-term debt."""
+
+    OLD = [
+        ("2A", "Kısa Vadeli Yükümlülükler", 1), ("2AA", "  Finansal Borçlar", 2),
+        ("2B", "Uzun Vadeli Yükümlülükler", 3), ("2BA", "  Finansal Borçlar", 4),
+    ]  # fmt: skip
+    NEW = [("1A", "Dönen Varlıklar", 9), *OLD[:2], ("2AB", "  Ticari Borçlar", 5), *OLD[2:]]
+
+    def test_one_row_per_item_in_source_order(self):
+        df = IsYatirimProvider._merge_batches(
+            [_statement(self.NEW, (2025, 12)), _statement(self.OLD, (2012, 12))]
+        )
+        assert list(df.index) == [
+            "Dönen Varlıklar",
+            "Kısa Vadeli Yükümlülükler",
+            "  Finansal Borçlar (Kısa Vadeli Yükümlülükler)",
+            "  Ticari Borçlar",
+            "Uzun Vadeli Yükümlülükler",
+            "  Finansal Borçlar (Uzun Vadeli Yükümlülükler)",
+        ]
+        assert df["2012"].tolist()[2] == 2
+        assert df["2012"].tolist()[5] == 4
+        assert pd.isna(df["2012"].tolist()[3])
+
+    def test_names_that_repeat_within_a_section_get_the_code(self):
+        labels = IsYatirimProvider._label_items({"1A": "X", "1AA": " a", "1AB": " a"})
+        assert list(labels.values()) == ["X", " a (X) [1AA]", " a (X) [1AB]"]
+
+
+def test_failed_batch_raises():
+    provider = IsYatirimProvider()
+    provider._cache_get = lambda key: None
+    table = pd.DataFrame({"2025": [1]}, index=pd.Index(["A"], name="Item"))
+    answers = [table, APIError("down")]
+    with (
+        patch.object(provider, "_fetch_financial_table", side_effect=answers),
+        pytest.raises(APIError),
+    ):
+        provider.get_financial_statements("THYAO", "balance_sheet", last_n=8)

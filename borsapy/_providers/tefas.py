@@ -10,8 +10,9 @@ import pandas as pd
 import urllib3
 
 from borsapy._providers.base import BaseProvider
+from borsapy._providers.periods import PERIOD_ALIASES
 from borsapy.cache import TTL
-from borsapy.exceptions import APIError, DataNotAvailableError
+from borsapy.exceptions import APIError, DataNotAvailableError, InvalidPeriodError
 
 # Disable SSL warnings for TEFAS
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
@@ -396,14 +397,31 @@ class TEFASProvider(BaseProvider):
             except APIError:
                 pass  # Profile data is supplementary
 
+            # TEFAS shows zeros between opening the day and publishing its price.
+            price = float(fund_info.get("sonFiyat", 0) or 0) or None
+            price_date = ""
+            daily_return = fund_info.get("gunlukGetiri") if price else None
+            if price is None:
+                try:
+                    published = self.get_history(fund_code, period="1mo")["Price"]
+                except DataNotAvailableError:
+                    pass
+                else:
+                    price = float(published.iloc[-1])
+                    price_date = published.index[-1].strftime("%Y-%m-%d")
+                    if len(published) > 1:
+                        daily_return = round((price / published.iloc[-2] - 1) * 100, 4)
+            returns = self._published_returns(fund_return)
+
             detail = {
                 "fund_code": fund_code,
                 "name": fund_info.get("fonUnvan", "") or fund_profile.get("fonUnvan", ""),
-                "date": "",  # Not available in fonBilgiGetir
-                "price": float(fund_info.get("sonFiyat", 0) or 0),
-                "fund_size": float(fund_info.get("portBuyukluk", 0) or 0),
+                # Not in fonBilgiGetir; set when the price is not from the current day.
+                "date": price_date,
+                "price": price,
+                "fund_size": float(fund_info.get("portBuyukluk", 0) or 0) or None,
                 "investor_count": int(fund_info.get("yatirimciSayi", 0) or 0),
-                "share_count": int(fund_info.get("payAdet", 0) or 0),
+                "share_count": int(fund_info.get("payAdet", 0) or 0) or None,
                 "founder": "",  # Not available in fonBilgiGetir
                 "manager": "",  # Not available in fonBilgiGetir
                 "fund_type": fund_return.get("fonTurAciklama", ""),
@@ -417,20 +435,14 @@ class TEFASProvider(BaseProvider):
                     or 0
                 ),
                 # Performance metrics (from fonGetiriBazliBilgiGetir)
-                "return_1m": fund_return.get("getiri1a"),
-                "return_3m": fund_return.get("getiri3a"),
-                "return_6m": fund_return.get("getiri6a"),
-                "return_ytd": fund_return.get("getiriyb"),
-                "return_1y": fund_return.get("getiri1y"),
-                "return_3y": fund_return.get("getiri3y"),
-                "return_5y": fund_return.get("getiri5y"),
+                **returns,
                 # Daily/weekly change
-                "daily_return": fund_info.get("gunlukGetiri"),
+                "daily_return": daily_return,
                 "weekly_return": None,  # Still not available in new API
                 # Category ranking
                 "category_rank": fund_info.get("kategoriDerece"),
                 "category_fund_count": fund_info.get("kategoriFonSay"),
-                "market_share": fund_info.get("pazarPayi"),
+                "market_share": fund_info.get("pazarPayi") or None,
                 # Fund profile (restored from fonProfilBilgiGetir)
                 "isin": fund_profile.get("isinKodu"),
                 "last_trading_time": fund_profile.get("sonIsSaat"),
@@ -459,6 +471,22 @@ class TEFASProvider(BaseProvider):
             raise
         except Exception as e:
             raise APIError(f"Failed to fetch fund detail for {fund_code}: {e}") from e
+
+    _RETURN_FIELDS = {
+        "return_1m": "getiri1a",
+        "return_3m": "getiri3a",
+        "return_6m": "getiri6a",
+        "return_ytd": "getiriyb",
+        "return_1y": "getiri1y",
+        "return_3y": "getiri3y",
+        "return_5y": "getiri5y",
+    }
+
+    @classmethod
+    def _published_returns(cls, row: dict[str, Any]) -> dict[str, float | None]:
+        """Returns per period; all None while TEFAS shows zero for every one of them."""
+        returns = {name: row.get(field) for name, field in cls._RETURN_FIELDS.items()}
+        return returns if any(returns.values()) else dict.fromkeys(returns)
 
     def _lookup_fund_returns(
         self, fund_code: str, fund_type: str
@@ -507,8 +535,7 @@ class TEFASProvider(BaseProvider):
 
         When ``start`` is given we fetch the maximum 5y window and let the
         caller filter client-side. Without explicit dates we map ``period``
-        through :data:`_PERIOD_TO_PERIYOD`, defaulting to ``1`` (1 month) for
-        unrecognized values to match the legacy behavior.
+        through :data:`_PERIOD_TO_PERIYOD`; an unknown one raises.
         """
         if start is not None:
             now = datetime.now()
@@ -529,7 +556,10 @@ class TEFASProvider(BaseProvider):
         if end is not None and start is None:
             # Only end given — fetch max and let caller filter
             return self._PERIYOD_MAX
-        return self._PERIOD_TO_PERIYOD.get(period, 1)
+        period = PERIOD_ALIASES.get(period, period)
+        if period not in self._PERIOD_TO_PERIYOD:
+            raise InvalidPeriodError(period, list(self._PERIOD_TO_PERIYOD))
+        return self._PERIOD_TO_PERIYOD[period]
 
     def get_history(
         self,
@@ -589,7 +619,7 @@ class TEFASProvider(BaseProvider):
             for row in rows:
                 tarih = row.get("tarih")
                 fiyat = row.get("fiyat")
-                if not tarih or fiyat is None:
+                if not tarih or not fiyat:  # the current day has price 0 until it is set
                     continue
                 try:
                     dt = datetime.fromisoformat(str(tarih)[:10])
@@ -614,6 +644,10 @@ class TEFASProvider(BaseProvider):
             cached = df
 
         df = cached.copy()
+
+        # TEFAS has no 2-year bucket; the 3-year one was fetched.
+        if start is None and end is None and period == "2y":
+            start = datetime.now() - timedelta(days=730)
 
         # Client-side date filtering for explicit ranges.
         if start is not None and not df.empty:
@@ -866,7 +900,7 @@ class TEFASProvider(BaseProvider):
         min_return_ytd: float | None = None,
         min_return_1y: float | None = None,
         min_return_3y: float | None = None,
-        limit: int = 50,
+        limit: int | None = None,
     ) -> list[dict[str, Any]]:
         """
         Screen funds based on fund type and return criteria.
@@ -882,7 +916,7 @@ class TEFASProvider(BaseProvider):
             min_return_ytd: Minimum year-to-date return (%)
             min_return_1y: Minimum 1-year return (%)
             min_return_3y: Minimum 3-year return (%)
-            limit: Maximum number of results (default: 50)
+            limit: Maximum number of results. Default: all matches.
 
         Returns:
             List of funds matching the criteria, sorted by 1-year return.
@@ -918,13 +952,13 @@ class TEFASProvider(BaseProvider):
                     continue
 
                 # Extract return values
-                r1m = fund.get("getiri1a")
-                r3m = fund.get("getiri3a")
-                r6m = fund.get("getiri6a")
-                rytd = fund.get("getiriyb")
-                r1y = fund.get("getiri1y")
-                r3y = fund.get("getiri3y")
-                r5y = fund.get("getiri5y")
+                returns = self._published_returns(fund)
+                r1m = returns["return_1m"]
+                r3m = returns["return_3m"]
+                r6m = returns["return_6m"]
+                rytd = returns["return_ytd"]
+                r1y = returns["return_1y"]
+                r3y = returns["return_3y"]
 
                 # Apply filters
                 if min_return_1m is not None and (r1m is None or r1m < min_return_1m):
@@ -944,13 +978,7 @@ class TEFASProvider(BaseProvider):
                     "fund_code": fund.get("fonKodu", ""),
                     "name": fund.get("fonUnvan", ""),
                     "fund_type": fund.get("fonTurAciklama", ""),
-                    "return_1m": r1m,
-                    "return_3m": r3m,
-                    "return_6m": r6m,
-                    "return_ytd": rytd,
-                    "return_1y": r1y,
-                    "return_3y": r3y,
-                    "return_5y": r5y,
+                    **returns,
                 })
 
             # Sort by 1-year return (descending), then YTD if 1Y not available

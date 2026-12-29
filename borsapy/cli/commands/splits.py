@@ -27,6 +27,7 @@ def splits(
         borsapy splits KAYSE
         borsapy splits THYAO -o json
     """
+    import pandas as pd
     from rich.table import Table
 
     import borsapy as bp
@@ -44,6 +45,8 @@ def splits(
                 )
                 raise typer.Exit(0)
 
+        except typer.Exit:
+            raise
         except Exception as e:
             handle_error(e, symbol)
             raise typer.Exit(1) from None
@@ -66,9 +69,7 @@ def splits(
         table.add_column("Bonus (Dividend)", justify="right")
 
         for idx, row in splits_df.iterrows():
-            date_str = (
-                idx.strftime("%Y-%m-%d") if hasattr(idx, "strftime") else str(idx)
-            )
+            date_str = "not set yet" if pd.isna(idx) else idx.strftime("%Y-%m-%d")
             table.add_row(
                 date_str,
                 format_number(row.get("Capital", row.get("capital")), 0),

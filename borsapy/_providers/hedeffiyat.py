@@ -1,8 +1,10 @@
 """HedeFiyat provider for analyst price targets."""
 
 import re
+from statistics import median
 
 from borsapy._providers.base import BaseProvider
+from borsapy.exceptions import APIError
 
 
 class HedeFiyatProvider(BaseProvider):
@@ -17,6 +19,22 @@ class HedeFiyatProvider(BaseProvider):
     SEARCH_URL = "https://www.hedeffiyat.com.tr/arama"
     CACHE_DURATION = 86400  # 24 hours
 
+    _RECOMMENDATIONS = {
+        "güçlü al": "strongBuy",
+        "al": "buy",
+        "endeks üstü get.": "buy",
+        "endeks üstü getiri": "buy",
+        "tut": "hold",
+        "nötr": "hold",
+        "end. paralel get.": "hold",
+        "endekse paralel": "hold",
+        "sat": "sell",
+        "endeks altı get.": "sell",
+        "endeks altı getiri": "sell",
+        "güçlü sat": "strongSell",
+    }
+    _COLORS = {"success": "buy", "secondary": "hold", "warning": "hold", "primary": "hold", "danger": "sell"}
+
     def __init__(self):
         super().__init__()
         self._url_cache: dict[str, str] = {}
@@ -30,11 +48,11 @@ class HedeFiyatProvider(BaseProvider):
 
         Returns:
             Dictionary with:
-            - current: Current stock price
+            - current: Always None, the site does not publish it
             - low: Lowest analyst target
             - high: Highest analyst target
             - mean: Average target
-            - median: Median target
+            - median: Median target, None if the page does not list every current target
             - numberOfAnalysts: Number of analysts
         """
         symbol = symbol.upper().replace(".IS", "").replace(".E", "")
@@ -81,20 +99,20 @@ class HedeFiyatProvider(BaseProvider):
 
             return result
 
-        except Exception:
-            return result
+        except Exception as e:
+            raise APIError(f"Failed to fetch analyst data for {symbol}: {e}") from e
 
     def get_recommendations_summary(self, symbol: str) -> dict[str, int]:
         """
         Get analyst recommendation summary (buy/hold/sell counts).
 
-        Parses individual analyst recommendations from hedeffiyat.com.tr
-        and aggregates them into strongBuy, buy, hold, sell, strongSell counts.
+        Reads the current recommendations, one per institution, from hedeffiyat.com.tr
+        and groups them into strongBuy, buy, hold, sell, strongSell counts.
 
         Recommendation mapping:
         - strongBuy: "Güçlü Al"
         - buy: "Al", "Endeks Üstü Getiri", "Endeks Üstü Get."
-        - hold: "Tut", "Nötr", "Endekse Paralel"
+        - hold: "Tut", "Nötr", "Endekse Paralel", "End. Paralel Get."
         - sell: "Sat", "Endeks Altı Getiri", "Endeks Altı Get."
         - strongSell: "Güçlü Sat"
 
@@ -136,34 +154,17 @@ class HedeFiyatProvider(BaseProvider):
             if not html:
                 return result
 
-            # Parse recommendation buttons
-            # Pattern: btn-sm btn-(success|warning|danger|primary)...>RECOMMENDATION</a
-            # Note: btn-primary is used for "Tut" (Hold) recommendations
-            pattern = r'btn-sm\s+btn-(success|warning|danger|primary)[^>]*>([^<]+)</a'
-            matches = re.findall(pattern, html, re.IGNORECASE)
-
-            for btn_class, rec_text in matches:
-                rec_text = rec_text.strip().lower()
-                btn_class = btn_class.lower()
-
-                # Map recommendation text to category
-                if rec_text in ("güçlü al", "güçlü alım"):
-                    result["strongBuy"] += 1
-                elif rec_text in ("al", "alım", "endeks üstü get.", "endeks üstü getiri"):
-                    result["buy"] += 1
-                elif rec_text in ("tut", "tutma", "nötr", "endekse paralel"):
-                    result["hold"] += 1
-                elif rec_text in ("sat", "satım", "endeks altı get.", "endeks altı getiri"):
-                    result["sell"] += 1
-                elif rec_text in ("güçlü sat", "güçlü satım"):
-                    result["strongSell"] += 1
-                # Fallback to button color if text doesn't match
-                elif btn_class == "success":
-                    result["buy"] += 1
-                elif btn_class in ("warning", "primary"):
-                    result["hold"] += 1
-                elif btn_class == "danger":
-                    result["sell"] += 1
+            # The summary next to the number of institutions. The cards further down also
+            # include the superseded recommendations.
+            start = html.find("Kurum Sayısı")
+            block = html[start : html.find("senetKodTemelAnaliz", start)] if start >= 0 else ""
+            pattern = r'<label[^>]*>([^<]+)</label>\s*<span[^>]*bg-(\w+)[^>]*>\s*(\d+)\s*</span>'
+            for text, color, count in re.findall(pattern, block):
+                category = self._RECOMMENDATIONS.get(
+                    text.strip().replace("İ", "i").lower()
+                ) or self._COLORS.get(color)
+                if category:
+                    result[category] += int(count)
 
             # Cache if we found any recommendations
             if sum(result.values()) > 0:
@@ -171,8 +172,8 @@ class HedeFiyatProvider(BaseProvider):
 
             return result
 
-        except Exception:
-            return result
+        except Exception as e:
+            raise APIError(f"Failed to fetch analyst data for {symbol}: {e}") from e
 
     def _get_stock_url(self, symbol: str) -> str | None:
         """
@@ -218,8 +219,8 @@ class HedeFiyatProvider(BaseProvider):
 
             return None
 
-        except Exception:
-            return None
+        except Exception as e:
+            raise APIError(f"Failed to look up {symbol} on hedeffiyat.com.tr: {e}") from e
 
     def _search_stock_url(self, symbol: str) -> str | None:
         """
@@ -280,14 +281,8 @@ class HedeFiyatProvider(BaseProvider):
         }
 
         try:
-            # Current price: "Güncel Fiyat" followed by <strong...>268,50 ₺</strong>
-            current_match = re.search(
-                r'Güncel\s*Fiyat.*?<strong[^>]*>\s*([\d.,]+)\s*₺',
-                html,
-                re.IGNORECASE | re.DOTALL,
-            )
-            if current_match:
-                result["current"] = self._parse_number(current_match.group(1))
+            # The site no longer publishes the current price: a "0,00 ₺" is left in an HTML
+            # comment. Ticker.analyst_price_targets fills it in from the quote.
 
             # Highest target: "En Yüksek Tahmin" followed by badge with price
             high_match = re.search(
@@ -325,14 +320,34 @@ class HedeFiyatProvider(BaseProvider):
             if count_match:
                 result["numberOfAnalysts"] = int(count_match.group(1))
 
-            # Calculate median from low and high if available
-            if result["low"] is not None and result["high"] is not None:
-                result["median"] = round((result["low"] + result["high"]) / 2, 2)
+            result["median"] = self._median_target(html, result)
 
             return result
 
         except Exception:
             return result
+
+    def _median_target(
+        self, html: str, summary: dict[str, float | int | None]
+    ) -> float | None:
+        """Median of the current targets, one per institution.
+
+        The page lists the current targets first and the superseded ones after them, without
+        telling them apart. The first N are the current ones if they add up to the summary.
+        """
+        count, mean = summary["numberOfAnalysts"], summary["mean"]
+        if not count or mean is None:
+            return None
+        cards = re.findall(r"<p>\s*Hedef\s*Fiyat\s*</p>.*?([\d.,]+)\s*₺", html, re.DOTALL)
+        targets = [value for card in cards[:count] if (value := self._parse_number(card))]
+        if (
+            len(targets) != count
+            or min(targets) != summary["low"]
+            or max(targets) != summary["high"]
+            or abs(sum(targets) / count - mean) > 0.02
+        ):
+            return None
+        return round(median(targets), 2)
 
     def _parse_number(self, text: str) -> float | None:
         """

@@ -306,6 +306,8 @@ class EVDSProvider(BaseProvider):
     BASE_URL = BASE_URL
     API_PREFIX = API_PREFIX
     MAX_SERIES_PER_CALL = 400
+    # /searchResults returns at most this many records per kind.
+    SEARCH_RESULT_CAP = 100
     # Per the official TCMB Web Service guide: requests are silently truncated
     # to the most-recent 1000 observations. We chunk longer ranges client-side.
     MAX_OBSERVATIONS_PER_CALL = 1000
@@ -642,10 +644,11 @@ class EVDSProvider(BaseProvider):
         return None
 
     def find_series(self, series_code: str) -> dict | None:
-        """Locate a series across all datagroups (slow first call, cached after).
+        """Locate a series in the catalogue.
 
-        Walks the catalogue tree, then drills into each datagroup's serieList.
-        Caches the result so a second lookup is essentially free.
+        TCMB's search names the datagroup of a code in one request; only that
+        datagroup's serieList is then read. The full walk over ~700 datagroups
+        remains for the case where the search result is cut at its cap.
 
         Catalog responses use **dot-form** codes (``TP.DK.USD.A``) but POST /fe
         wants **underscore-form**; the comparison here normalizes both sides
@@ -657,13 +660,19 @@ class EVDSProvider(BaseProvider):
         if cached is not None:
             return cached
 
-        # The EVDS bundle exposes /seri-konum?dataGroupCode=X for the inverse
-        # mapping; we use the cached catalogue tree instead so the lookup
-        # remains entirely client-side once categories are warm.
+        hits = self.search_server(target_dot).get("seriler") or []
+        groups = {
+            hit.get("dataGroupCode")
+            for hit in hits
+            if denormalize_code(hit.get("serieCode") or "").upper() == target_dot
+        }
+        if not groups and len(hits) < self.SEARCH_RESULT_CAP:
+            return None
+
         for category in self.get_categories():
-            for dg in category.get("DATAGROUPS", []):
+            for dg in category.get("DATAGROUPS") or []:
                 dg_code = dg.get("DATAGROUP_CODE")
-                if not dg_code:
+                if not dg_code or (groups and dg_code not in groups):
                     continue
                 series_list = self.get_series_list(dg_code)
                 for serie in series_list:
@@ -872,7 +881,7 @@ class EVDSProvider(BaseProvider):
         frequency: str | int = "monthly",
         aggregation: str | list[str] = "avg",
         formula: str | list[str] = "level",
-        decimals: int = 2,
+        decimals: int = 4,
         date_format: int = 0,
         output_format: str = "json",
         decimal_separator: str = ".",
@@ -1121,7 +1130,7 @@ class EVDSProvider(BaseProvider):
         start: str | date | datetime,
         end: str | date | datetime,
         frequency: str | int | None = None,
-        decimals: int = 2,
+        decimals: int = 4,
     ) -> Any:
         """Fetch every series in a datagroup with one HTTP call.
 

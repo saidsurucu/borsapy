@@ -457,15 +457,14 @@ class TestTaxIntegration:
     def test_fund_tax_category_real(self):
         from borsapy.fund import Fund
 
-        fund = Fund("AAK")
+        fund = Fund("TI2")
         cat = fund.tax_category
-        # AAK is a short-term bond fund, should be classified
         assert cat is not None
 
     def test_fund_withholding_tax_rate_real(self):
         from borsapy.fund import Fund
 
-        fund = Fund("AAK")
+        fund = Fund("TI2")
         rate = fund.withholding_tax_rate("2025-06-01")
         assert rate is not None
         assert 0.0 <= rate <= 0.5

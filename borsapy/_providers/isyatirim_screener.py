@@ -1,6 +1,7 @@
 """İş Yatırım Stock Screener provider for borsapy."""
 
 import json
+import re
 from typing import Any
 
 from borsapy._providers.base import BaseProvider
@@ -279,12 +280,9 @@ class IsyatirimScreenerProvider(BaseProvider):
 
         # Extract from page HTML
         sectors = self._extract_sectors_from_page()
-        if sectors:
-            self._sectors_cache = sectors
-            self._cache_set(cache_key, sectors, TTL.COMPANY_LIST)
-            return sectors
-
-        return []
+        self._sectors_cache = sectors
+        self._cache_set(cache_key, sectors, TTL.COMPANY_LIST)
+        return sectors
 
     def get_indices(self) -> list[dict[str, Any]]:
         """
@@ -319,23 +317,19 @@ class IsyatirimScreenerProvider(BaseProvider):
             self._init_session()
             response = self._get(self.PAGE_URL)
             soup = BeautifulSoup(response.content, "html.parser")
+        except Exception as e:
+            raise APIError(f"Failed to fetch the sector list: {e}") from e
 
-            # Find sector dropdown
-            sector_select = soup.find("select", id="ctl00_ctl58_g_877a6dc3_ec50_46c8_9ce3_f240bf1fe822_ctl00_ddlStockSector")
-            if not sector_select:
-                return []
-
-            sectors = []
-            for opt in sector_select.find_all("option"):
-                value = opt.get("value", "")
-                name = opt.text.strip()
-                if value and name and name != "Sektör Seçiniz":
-                    sectors.append({"id": value, "name": name})
-
-            return sectors
-
-        except Exception:
-            return []
+        # SharePoint renumbers the prefix (ctl00_ctl58_...) whenever the page is edited.
+        select = soup.find("select", id=re.compile(r"ddlStockSector$"))
+        options = select.find_all("option") if select else []
+        # The first option, "Sektör Seçiniz", has no value.
+        sectors = [
+            {"id": opt["value"], "name": opt.text.strip()} for opt in options if opt.get("value")
+        ]
+        if not sectors:
+            raise APIError("İş Yatırım's screener page has no sector list; its layout may have changed")
+        return sectors
 
     def _extract_indices_from_page(self) -> list[dict[str, Any]]:
         """Extract indices from the screener page HTML."""
@@ -364,7 +358,7 @@ class IsyatirimScreenerProvider(BaseProvider):
 
         Args:
             criterias: List of (criteria_id, min, max, required) tuples.
-            sector: Sector filter (e.g., "Bankacılık").
+            sector: Sector id from get_sectors() (e.g., "0001").
             index: Index filter (e.g., "BIST30").
             recommendation: Recommendation filter ("AL", "SAT", "TUT").
             template: Pre-defined template name (see TEMPLATES).
@@ -383,7 +377,11 @@ class IsyatirimScreenerProvider(BaseProvider):
         }
 
         # Apply template if specified
-        if template and template in self.TEMPLATES:
+        if template:
+            if template not in self.TEMPLATES:
+                raise ValueError(
+                    f"Unknown template: {template}. Valid: {', '.join(self.TEMPLATES)}"
+                )
             tmpl = self.TEMPLATES[template]
             if "criteria" in tmpl:
                 payload["criterias"] = [list(c) for c in tmpl["criteria"]]

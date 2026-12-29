@@ -47,9 +47,11 @@ class RateLimitError(BorsapyError):
 class InvalidPeriodError(BorsapyError):
     """Raised when an invalid period is specified."""
 
-    def __init__(self, period: str):
+    def __init__(self, period: str, valid_periods: list[str] | None = None):
         self.period = period
-        valid_periods = ["1d", "5d", "1mo", "3mo", "6mo", "1y", "2y", "5y", "10y", "ytd", "max"]
+        valid_periods = valid_periods or [
+            "1d", "5d", "1mo", "3mo", "6mo", "1y", "2y", "5y", "10y", "ytd", "max"
+        ]
         super().__init__(f"Invalid period: {period}. Valid periods: {', '.join(valid_periods)}")
 
 

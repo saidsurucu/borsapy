@@ -291,6 +291,8 @@ def fx_rates(
                         output_table(table)
                         console.print(f"\n[dim]Total: {len(df)} banks[/dim]")
 
+        except typer.Exit:
+            raise
         except Exception as e:
             handle_error(e, symbol if symbol else None)
             raise typer.Exit(1) from None

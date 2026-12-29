@@ -39,6 +39,7 @@ Examples:
 
 from __future__ import annotations
 
+import warnings
 from datetime import date, datetime
 from typing import Any
 
@@ -265,12 +266,14 @@ class EVDSSeries:
             "İŞ GÜNÜ": "workday",
             "HAFTALIK": "weekly",
             "İKİ HAFTALIK": "biweekly",
+            "AYDA İKİ KEZ": "biweekly",
             "AYLIK": "monthly",
             "ÜÇ AYLIK": "quarterly",
             "ALTI AYLIK": "semiannual",
             "YILLIK": "annual",
         }
-        return mapping.get(s)
+        # Weekly series name their day: "HAFTALIK(CUMA)".
+        return mapping.get(s.split("(")[0].strip())
 
     @property
     def range(self) -> tuple[pd.Timestamp | None, pd.Timestamp | None]:
@@ -290,7 +293,7 @@ class EVDSSeries:
         frequency: str | int | None = None,
         aggregation: str = "avg",
         formula: str = "level",
-        decimals: int = 2,
+        decimals: int = 4,
         decimal_separator: str = ".",
     ) -> pd.DataFrame:
         """Fetch observation history.
@@ -425,9 +428,9 @@ class EVDS:
             lang: ``"tr"`` (default) — searches Turkish + English titles.
                 ``"en"`` — restrict to English.
             scope: ``"all"`` (default), ``"categories"``, ``"datagroups"``
-                or ``"series"``. ``"series"`` requires drilling into every
-                datagroup so the first call is slow (subsequent calls are
-                cached).
+                or ``"series"``. Series are matched by TCMB's own search, which
+                also looks at tags and returns at most 100; a warning says
+                when that limit was reached.
 
         Returns:
             DataFrame with at least ``hit_type``, ``CODE``, ``NAME_TR``,
@@ -473,32 +476,33 @@ class EVDS:
                             "FREQUENCY_STR": dg.get("FREQUENCY_STR"),
                         })
         if scope in {"all", "series"}:
-            # Only fully scan the series tree when explicitly requested or when
-            # category/datagroup scans yielded no candidates.
-            for c in cats:
-                for dg in c.get("DATAGROUPS", []) or []:
-                    dg_code = dg.get("DATAGROUP_CODE")
-                    if not dg_code:
-                        continue
-                    series_list = self._provider.get_series_list(dg_code)
-                    for s in series_list:
-                        tr = (s.get("SERIE_NAME") or "").lower()
-                        en = (s.get("SERIE_NAME_ENG") or "").lower()
-                        sc = (s.get("SERIE_CODE") or "").lower()
-                        hit = (
-                            (lang == "tr" and (needle in tr or needle in en or needle in sc))
-                            or (lang == "en" and (needle in en or needle in sc))
-                        )
-                        if hit:
-                            results.append({
-                                "hit_type": "series",
-                                "CODE": denormalize_code(s.get("SERIE_CODE", "")),
-                                "NAME_TR": s.get("SERIE_NAME"),
-                                "NAME_EN": s.get("SERIE_NAME_ENG"),
-                                "DATAGROUP_CODE": dg_code,
-                                "DATAGROUP_TR": dg.get("DATAGROUP_TYPE"),
-                                "FREQUENCY_STR": s.get("FREQUENCY_STR"),
-                            })
+            hits = self._provider.search_server(term.strip()).get("seriler") or []
+            if len(hits) >= self._provider.SEARCH_RESULT_CAP:
+                warnings.warn(
+                    f"EVDS returns at most {self._provider.SEARCH_RESULT_CAP} series per "
+                    f"search; use a more specific term than {term!r} to see the rest.",
+                    stacklevel=2,
+                )
+            groups = {
+                dg.get("DATAGROUP_CODE"): dg for c in cats for dg in c.get("DATAGROUPS") or []
+            }
+            for s in hits:
+                code = denormalize_code(s.get("serieCode") or "")
+                # The catalogue pads these names with double spaces.
+                name_tr = " ".join((s.get("serieName") or "").split())
+                name_en = " ".join((s.get("serieNameEng") or "").split())
+                if lang == "en" and needle not in name_en.lower() and needle not in code.lower():
+                    continue
+                dg_code = s.get("dataGroupCode")
+                results.append({
+                    "hit_type": "series",
+                    "CODE": code,
+                    "NAME_TR": name_tr,
+                    "NAME_EN": name_en,
+                    "DATAGROUP_CODE": dg_code,
+                    "DATAGROUP_TR": groups.get(dg_code, {}).get("DATAGROUP_TYPE"),
+                    "FREQUENCY_STR": s.get("frequencyStr"),
+                })
         return pd.DataFrame(results)
 
     # ----- Series & dashboards ------------------------------------------------
@@ -577,7 +581,7 @@ class EVDS:
         start: str | date | datetime | None = None,
         end: str | date | datetime | None = None,
         frequency: str | int | None = None,
-        decimals: int = 2,
+        decimals: int = 4,
     ) -> pd.DataFrame:
         """Fetch every series in a datagroup with one HTTP call (key required).
 
@@ -652,7 +656,7 @@ def evds_series(
     frequency: str | int | None = None,
     aggregation: str = "avg",
     formula: str = "level",
-    decimals: int = 2,
+    decimals: int = 4,
     decimal_separator: str = ".",
 ) -> pd.DataFrame:
     """Fetch a single series's history.
@@ -681,7 +685,7 @@ def evds_download(
     frequency: str | int = "monthly",
     aggregation: str | list[str] = "avg",
     formula: str | list[str] = "level",
-    decimals: int = 2,
+    decimals: int = 4,
     decimal_separator: str = ".",
 ) -> pd.DataFrame:
     """Fetch multiple series in a single POST, returning a wide DataFrame.

@@ -51,7 +51,7 @@ def get_debt_metrics(stock: bp.Ticker) -> dict | None:
                 found_short = True
             elif row_name == 'Uzun Vadeli Yükümlülükler':
                 found_short = False
-            elif row_name == '  Finansal Borçlar':
+            elif row_name.startswith('  Finansal Borçlar'):
                 val = bs.iloc[idx, 0]
                 if pd.notna(val):
                     if found_short:

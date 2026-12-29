@@ -10,7 +10,7 @@ from typing import Any
 import pandas as pd
 
 from borsapy.cache import TTL, get_cache
-from borsapy.exceptions import AuthenticationError
+from borsapy.exceptions import AuthenticationError, InvalidPeriodError
 
 # Module-level auth storage
 _twitter_credentials: dict | None = None
@@ -188,7 +188,10 @@ class TwitterProvider:
             since_str = since
             until_str = until
         else:
-            days = PERIOD_DAYS.get(period or "7d", 7)
+            period = period or "7d"
+            if period not in PERIOD_DAYS:
+                raise InvalidPeriodError(period, list(PERIOD_DAYS))
+            days = PERIOD_DAYS[period]
             until_dt = datetime.now()
             since_dt = until_dt - timedelta(days=days)
             since_str = since_dt.strftime("%Y-%m-%d")

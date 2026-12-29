@@ -325,6 +325,8 @@ def fund(
             # Default: Show fund info
             info = fund_obj.info
 
+        except typer.Exit:
+            raise
         except Exception as e:
             handle_error(e, fund_code)
             raise typer.Exit(1) from None
@@ -335,14 +337,15 @@ def fund(
         # Create info panel
         name = info.get("name", "-")
         price = info.get("price")
-        fund_size = info.get("fund_size", 0)
+        fund_size = info.get("fund_size")
         investors = info.get("investor_count", 0)
         risk_val = info.get("risk_value")
 
         lines = [
             f"[bold]Name:[/bold] {name}",
-            f"[bold]Price:[/bold] {format_number(price, 4)} TL",
-            f"[bold]Fund Size:[/bold] {format_number(fund_size / 1e6, 0)} M TL",
+            f"[bold]Price:[/bold] {format_number(price, 4)} TL"
+            + (f" ({info['date']})" if info.get("date") else ""),
+            f"[bold]Fund Size:[/bold] {format_number(fund_size / 1e6, 0)} M TL" if fund_size else "",
             f"[bold]Investors:[/bold] {format_number(investors, 0)}",
             f"[bold]Risk Level:[/bold] {risk_val}/7" if risk_val else "",
             "",

@@ -82,6 +82,8 @@ def eurobond(
                 console.print("[yellow]No Eurobonds found[/yellow]")
                 raise typer.Exit(1)
 
+        except typer.Exit:
+            raise
         except Exception as e:
             handle_error(e)
             raise typer.Exit(1) from None

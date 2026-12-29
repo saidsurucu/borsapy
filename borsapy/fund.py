@@ -635,7 +635,7 @@ def screen_funds(
     min_return_ytd: float | None = None,
     min_return_1y: float | None = None,
     min_return_3y: float | None = None,
-    limit: int = 50,
+    limit: int | None = None,
 ) -> pd.DataFrame:
     """
     Screen funds based on fund type and return criteria.
@@ -651,7 +651,7 @@ def screen_funds(
         min_return_ytd: Minimum year-to-date return (%)
         min_return_1y: Minimum 1-year return (%)
         min_return_3y: Minimum 3-year return (%)
-        limit: Maximum number of results (default: 50)
+        limit: Keep only the funds with the highest 1-year return. Default: all matches.
 
     Returns:
         DataFrame with funds matching the criteria, sorted by 1-year return.

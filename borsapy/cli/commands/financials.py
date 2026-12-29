@@ -8,6 +8,7 @@ import typer
 
 from borsapy.cli.formatters import OutputFormat, output_csv, output_json, output_table
 from borsapy.cli.utils import console, format_number, handle_error
+from borsapy.exceptions import DataNotAvailableError
 
 FinancialType = Literal["balance", "income", "cashflow", "all"]
 FinancialGroup = Literal["XI_29", "UFRS"]
@@ -81,8 +82,10 @@ def financials(
 
             if ttm:
                 # TTM data (income and cashflow only)
-                ttm_income = ticker.get_ttm_income_stmt(financial_group=group)
-                ttm_cashflow = ticker.get_ttm_cashflow(financial_group=group)
+                ttm_income = _available(ticker.get_ttm_income_stmt, financial_group=group)
+                ttm_cashflow = _available(ticker.get_ttm_cashflow, financial_group=group)
+                if ttm_income is None and ttm_cashflow is None:
+                    raise DataNotAvailableError(f"No TTM data available for {symbol}")
 
                 if output == "json":
                     output_json({
@@ -115,29 +118,34 @@ def financials(
             results = {}
 
             if balance or show_all:
-                df = ticker.get_balance_sheet(quarterly=quarterly, financial_group=group)
-                if df is not None and not df.empty:
+                df = _available(
+                    ticker.get_balance_sheet, quarterly=quarterly, financial_group=group
+                )
+                if df is not None:
                     results["balance_sheet"] = df
 
             if income or show_all:
-                df = ticker.get_income_stmt(quarterly=quarterly, financial_group=group)
-                if df is not None and not df.empty:
+                df = _available(
+                    ticker.get_income_stmt, quarterly=quarterly, financial_group=group
+                )
+                if df is not None:
                     results["income_stmt"] = df
 
             if cashflow or show_all:
-                df = ticker.get_cashflow(quarterly=quarterly, financial_group=group)
-                if df is not None and not df.empty:
+                df = _available(
+                    ticker.get_cashflow, quarterly=quarterly, financial_group=group
+                )
+                if df is not None:
                     results["cashflow"] = df
 
             if not results:
                 console.print(
                     f"[yellow]No financial data found for {symbol}[/yellow]"
                 )
-                console.print(
-                    "[dim]Tip: For banks, try --group UFRS[/dim]"
-                )
                 raise typer.Exit(1)
 
+        except typer.Exit:
+            raise
         except Exception as e:
             handle_error(e, symbol)
             raise typer.Exit(1) from None
@@ -164,6 +172,15 @@ def financials(
             if group:
                 title += f" [{group}]"
             _print_financial_table(df, title, limit)
+
+
+def _available(fetch, **kwargs):
+    """The statement, or None if the company does not have it (banks have no cash flow)."""
+    try:
+        df = fetch(**kwargs)
+    except DataNotAvailableError:
+        return None
+    return None if df.empty else df
 
 
 def _print_financial_table(df, title: str, limit: int) -> None:

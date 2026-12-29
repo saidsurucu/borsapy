@@ -436,7 +436,7 @@ borsapy economic --country TR --importance high
 ```
 
 **Seçenekler:**
-- `--period, -p`: Dönem (`today`, `1d`, `1w`, `1mo`)
+- `--period, -p`: Dönem (`today`, `tomorrow`, `1d`, `1w`, `2w`, `1mo`)
 - `--country, -c`: Ülke (TR, US, EU, vb.)
 - `--importance, -i`: Önem (`high`, `medium`, `low`)
 

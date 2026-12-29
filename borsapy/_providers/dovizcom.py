@@ -9,13 +9,14 @@ This provider is mainly used for bank_rates and institution_rates scraping.
 
 import re
 import time
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Any
 
 import pandas as pd
 from bs4 import BeautifulSoup
 
 from borsapy._providers.base import BaseProvider
+from borsapy._providers.periods import period_start
 from borsapy.cache import TTL
 from borsapy.exceptions import APIError, DataNotAvailableError
 
@@ -315,8 +316,7 @@ class DovizcomProvider(BaseProvider):
         if start:
             start_dt = start
         else:
-            days = {"1d": 1, "5d": 5, "1mo": 30, "3mo": 90, "6mo": 180, "1y": 365}.get(period, 30)
-            start_dt = end_dt - timedelta(days=days)
+            start_dt = period_start(period, end_dt)
 
         cache_key = f"dovizcom:history:{asset}:{start_dt.date()}:{end_dt.date()}"
         cached = self._cache_get(cache_key)
@@ -799,8 +799,7 @@ class DovizcomProvider(BaseProvider):
         if start:
             start_dt = start
         else:
-            days = {"1d": 1, "5d": 5, "1mo": 30, "3mo": 90, "6mo": 180, "1y": 365}.get(period, 30)
-            start_dt = end_dt - timedelta(days=days)
+            start_dt = period_start(period, end_dt)
 
         cache_key = f"dovizcom:institution_history:{asset}:{institution}:{start_dt.date()}:{end_dt.date()}"
         cached = self._cache_get(cache_key)

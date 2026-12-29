@@ -6,6 +6,12 @@ import pandas as pd
 
 from borsapy._providers.bist_index import get_bist_index_provider
 from borsapy._providers.isyatirim_screener import get_screener_provider
+from borsapy.exceptions import DataNotAvailableError
+
+
+def _fold(name: str) -> str:
+    """Compare names without case, including the Turkish dotted and dotless i."""
+    return name.strip().replace("İ", "i").replace("I", "i").replace("ı", "i").casefold()
 
 
 class Screener:
@@ -136,18 +142,17 @@ class Screener:
         Set sector filter.
 
         Args:
-            sector: Sector name (e.g., "Bankacılık") or ID (e.g., "0001").
+            sector: Sector name from sectors() (e.g., "Bankacılık") or ID (e.g., "0001").
 
         Returns:
             Self for method chaining.
         """
-        # Convert sector name to ID if needed
-        if sector and not sector.startswith("0"):
-            sectors_data = self._provider.get_sectors()
-            for s in sectors_data:
-                if s.get("name", "").lower() == sector.lower():
-                    sector = s.get("id", sector)
-                    break
+        # The API takes ids only
+        if sector and not sector.isdigit():
+            ids = {_fold(s["name"]): s["id"] for s in self._provider.get_sectors()}
+            if _fold(sector) not in ids:
+                raise ValueError(f"Unknown sector: {sector}. See borsapy.sectors()")
+            sector = ids[_fold(sector)]
         self._sector = sector
         return self
 
@@ -237,18 +242,15 @@ class Screener:
             "BIST HİZMETLER": "XUHIZ",
             "BIST TEKNOLOJİ": "XUTEK",
         }
-        index_code = index_map.get(index.upper().replace("_", " ").replace("-", " "), index.upper())
+        index_map = {_fold(name): code for name, code in index_map.items()}
+        name = _fold(index.replace("_", " ").replace("-", " "))
+        index_code = index_map.get(name, index.upper())
 
-        try:
-            provider = get_bist_index_provider()
-            components = provider.get_components(index_code)
-            if components:
-                symbols = [c["symbol"] for c in components]
-                return df[df["symbol"].isin(symbols)].reset_index(drop=True)
-        except Exception:
-            pass  # If index lookup fails, return unfiltered
-
-        return df
+        components = get_bist_index_provider().get_components(index_code)
+        if not components:
+            raise DataNotAvailableError(f"No components found for index: {index}")
+        symbols = [c["symbol"] for c in components]
+        return df[df["symbol"].isin(symbols)].reset_index(drop=True)
 
     def __repr__(self) -> str:
         return f"Screener(filters={len(self._filters)}, sector={self._sector}, index={self._index})"
@@ -380,7 +382,7 @@ def sectors() -> list[str]:
     Examples:
         >>> import borsapy as bp
         >>> bp.sectors()
-        ['Bankacılık', 'Holding', 'Enerji', ...]
+        ['Aracı Kurumlar', 'Bankacılık', 'Bilgisayar Toptancılığı', ...]
     """
     provider = get_screener_provider()
     data = provider.get_sectors()

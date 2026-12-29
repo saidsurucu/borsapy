@@ -17,7 +17,7 @@ import pytest
 
 from borsapy._providers.tefas import TEFASProvider
 from borsapy.cache import Cache
-from borsapy.exceptions import APIError, DataNotAvailableError
+from borsapy.exceptions import APIError, DataNotAvailableError, InvalidPeriodError
 
 
 def _envelope(result_list: list[dict] | None) -> dict:
@@ -68,9 +68,14 @@ class TestPeriodToPeriyod:
         ]:
             assert provider._resolve_periyod(label, None, None) == code, label
 
-    def test_unknown_period_falls_back_to_1mo(self):
+    def test_turkish_alias(self):
         provider = TEFASProvider.__new__(TEFASProvider)
-        assert provider._resolve_periyod("eternity", None, None) == 1
+        assert provider._resolve_periyod("3ay", None, None) == 3
+
+    def test_unknown_period_raises(self):
+        provider = TEFASProvider.__new__(TEFASProvider)
+        with pytest.raises(InvalidPeriodError):
+            provider._resolve_periyod("eternity", None, None)
 
     def test_explicit_start_picks_smallest_covering_bucket(self):
         from datetime import datetime, timedelta
@@ -216,7 +221,7 @@ FUND_PROFILE_ROW = {
 class TestGetFundDetailV2:
     @pytest.mark.parametrize(
         "info_row, expected",
-        [(FUND_INFO_ROW, 42_601_534), ({**FUND_INFO_ROW, "payAdet": None}, 0)],
+        [(FUND_INFO_ROW, 42_601_534), ({**FUND_INFO_ROW, "payAdet": None}, None)],
     )
     def test_share_count(self, info_row, expected):
         provider = _make_provider([
@@ -226,6 +231,22 @@ class TestGetFundDetailV2:
         ])
         detail = provider.get_fund_detail("AAK")
         assert detail["share_count"] == expected
+
+    def test_zeros_before_the_price_is_published(self):
+        info = {**FUND_INFO_ROW, "sonFiyat": 0, "gunlukGetiri": -100, "portBuyukluk": 0}
+        returns = {k: 0 if k.startswith("getiri") else v for k, v in FUND_RETURN_ROW.items()}
+        history = [*HISTORY_ROWS, {"fonKodu": "AAK", "tarih": "2026-05-04", "fiyat": 0}]
+        provider = _make_provider([
+            _mock_response(_envelope([info])),
+            _mock_response(_envelope([returns])),
+            _mock_response(_envelope([FUND_PROFILE_ROW])),
+            _mock_response(_envelope(history)),
+        ])
+        detail = provider.get_fund_detail("AAK")
+        assert (detail["price"], detail["date"]) == (35.21, "2026-04-30")
+        assert detail["daily_return"] == pytest.approx(-0.255, abs=0.001)
+        assert detail["fund_size"] is None
+        assert detail["return_1y"] is None
 
     def test_includes_isin_and_kap_link(self):
         # 3 sequential API calls: fonBilgiGetir, fonGetiriBazliBilgiGetir, fonProfilBilgiGetir
@@ -531,3 +552,16 @@ class TestPostJsonV2RateLimit:
                 "dagilimSiraliGetirT", {}, "dagilimSiraliGetirT",
                 errors_as_empty=("Index 0 out of bounds",),
             )
+
+
+class TestScreenFunds:
+    def test_all_funds_and_unpublished_returns(self):
+        rows = [{"fonKodu": f"F{i:02}", "getiri1y": i + 1, "getiri1a": 1} for i in range(80)]
+        rows.append({"fonKodu": "NEW", "getiri1y": 0, "getiri1a": 0})
+        provider = _make_provider([_mock_response(_envelope(rows)) for _ in range(3)])
+        funds = provider.screen_funds()
+        assert len(funds) == 81
+        assert funds[0]["fund_code"] == "F79"
+        assert funds[-1]["return_1y"] is None
+        assert len(provider.screen_funds(limit=5)) == 5
+        assert len(provider.screen_funds(min_return_1y=-5)) == 80

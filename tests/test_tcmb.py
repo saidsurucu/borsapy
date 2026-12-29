@@ -1,8 +1,13 @@
 """Tests for TCMB interest rates."""
 
+from datetime import datetime
+from unittest.mock import MagicMock
+
 import pandas as pd
 import pytest
 
+from borsapy._providers.tcmb_rates import TCMBRatesProvider
+from borsapy.exceptions import DataNotAvailableError
 from borsapy.tcmb import TCMB, policy_rate
 
 # =============================================================================
@@ -115,3 +120,30 @@ class TestPolicyRateFunction:
         func_rate = policy_rate()
         class_rate = TCMB().policy_rate
         assert func_rate == class_rate
+
+
+class TestRateTable:
+    """The page has listed the rates oldest first since late 2026."""
+
+    HTML = (
+        "<table><tr><th>Tarih</th></tr>"
+        "<tr><td>20.05.2010</td><td>-</td><td>7,00</td></tr>"
+        "<tr><td>23.01.26</td><td>-</td><td>37,00</td></tr>"
+        "<tr><td>23.10.2026</td><td>-</td><td>36,00</td></tr></table>"
+    )
+
+    def _provider(self, html):
+        provider = TCMBRatesProvider()
+        provider._cache_get = lambda key: None
+        provider._cache_set = lambda *args: None
+        provider._get = lambda url: MagicMock(text=html)
+        return provider
+
+    def test_latest_rate_by_date(self):
+        assert self._provider(self.HTML).get_policy_rate() == {
+            "date": datetime(2026, 10, 23), "lending": 36.0,
+        }  # fmt: skip
+
+    def test_missing_table_raises(self):
+        with pytest.raises(DataNotAvailableError):
+            self._provider("<html></html>").get_policy_rate()

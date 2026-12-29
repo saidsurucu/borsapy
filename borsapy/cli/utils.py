@@ -173,7 +173,7 @@ def format_number(value: float | int | None, decimal_places: int = 2) -> str:
 
 def format_percent(value: float | None, decimal_places: int = 2) -> str:
     """Format a percentage value."""
-    if value is None:
+    if value is None or value != value:
         return "-"
     return f"{value:+.{decimal_places}f}%"
 

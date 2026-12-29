@@ -4,19 +4,28 @@ Output formatters for borsapy CLI.
 
 import csv
 import json
+import math
 import sys
 from typing import Any, Literal
 
+import numpy as np
 import pandas as pd
 from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
+from borsapy._providers.isyatirim_screener import IsyatirimScreenerProvider
 from borsapy.cli.utils import format_change, format_number, format_percent, get_change_color
 
 console = Console()
 
 OutputFormat = Literal["table", "json", "csv"]
+
+
+CRITERIA_NAMES = {
+    code: name.replace("_", " ").title()
+    for name, code in IsyatirimScreenerProvider.CRITERIA_MAP.items()
+}
 
 
 def output_table(table: Table) -> None:
@@ -27,10 +36,28 @@ def output_table(table: Table) -> None:
 def output_json(data: Any) -> None:
     """Output data as JSON."""
     if isinstance(data, pd.DataFrame):
+        if not isinstance(data.index, pd.RangeIndex):
+            data = data.reset_index()  # the dates or names
         data = data.to_dict(orient="records")
     elif isinstance(data, pd.Series):
         data = data.to_dict()
-    print(json.dumps(data, indent=2, default=str, ensure_ascii=False))
+    print(json.dumps(_json_ready(data), indent=2, default=str, ensure_ascii=False))
+
+
+def _json_ready(value: Any) -> Any:
+    """Numpy numbers as plain ones, and missing values as null: JSON has no NaN."""
+    if isinstance(value, dict):
+        return {
+            key if isinstance(key, str) else str(key): _json_ready(item)
+            for key, item in value.items()
+        }
+    if isinstance(value, (list, tuple)):
+        return [_json_ready(item) for item in value]
+    if isinstance(value, np.generic):
+        value = value.item()
+    if value is pd.NaT or (isinstance(value, float) and not math.isfinite(value)):
+        return None
+    return value
 
 
 def output_csv(data: pd.DataFrame | list[dict]) -> None:
@@ -117,7 +144,7 @@ def create_quote_panel(info: dict) -> Panel:
         if pb:
             lines.append(f"[bold]P/B:[/bold] {format_number(pb)}")
         if div_yield:
-            lines.append(f"[bold]Div Yield:[/bold] {format_percent(div_yield * 100)}")
+            lines.append(f"[bold]Div Yield:[/bold] {format_number(div_yield)}%")
 
     # 52-week range
     high_52 = info.get("high_52_week", info.get("fiftyTwoWeekHigh"))
@@ -206,7 +233,8 @@ def create_screen_table(results: pd.DataFrame) -> Table:
 
     # Add criteria columns with friendly names
     for col in criteria_cols[:3]:  # Max 3 criteria columns
-        table.add_column(col.replace("criteria_", "Crit "), justify="right")
+        code = col.removeprefix("criteria_")
+        table.add_column(CRITERIA_NAMES.get(code, f"Crit {code}"), justify="right")
 
     for _, row in results.head(20).iterrows():
         row_data = [
@@ -223,7 +251,7 @@ def create_screen_table(results: pd.DataFrame) -> Table:
             row_data.append(format_number(row.get("pe_ratio"), 1) if row.get("pe_ratio") else "-")
         if has_div:
             div = row.get("dividend_yield")
-            row_data.append(format_percent(div * 100) if div else "-")
+            row_data.append(f"{format_number(div)}%" if div else "-")
 
         # Add criteria values
         for col in criteria_cols[:3]:
@@ -302,7 +330,7 @@ def create_compare_table(tickers: list[dict]) -> Table:
             elif metric_key == "market_cap":
                 row.append(f"{val / 1e9:.1f}B" if val else "-")
             elif metric_key == "dividend_yield":
-                row.append(format_percent(val * 100) if val else "-")
+                row.append(f"{format_number(val)}%" if val else "-")
             elif metric_key == "volume":
                 row.append(format_number(val, 0))
             else:
@@ -342,7 +370,7 @@ def create_economic_table(events: pd.DataFrame) -> Table:
         imp_display = ""
         if importance == "high":
             imp_display = "[red]!!![/red]"
-        elif importance == "medium":
+        elif importance in ("mid", "medium"):
             imp_display = "[yellow]!![/yellow]"
         elif importance == "low":
             imp_display = "[dim]![/dim]"
@@ -360,9 +388,10 @@ def create_economic_table(events: pd.DataFrame) -> Table:
             str(get_col(row, "Country", "country")),
             event_text,
             imp_display,
-            str(get_col(row, "Actual", "actual")),
-            str(get_col(row, "Forecast", "forecast")),
-            str(get_col(row, "Previous", "previous")),
+            *(
+                "-" if pd.isna(value := get_col(row, name)) else str(value)
+                for name in ("Actual", "Forecast", "Previous")
+            ),
         )
 
     return table

@@ -40,6 +40,8 @@ def dividends(
                 console.print(f"[yellow]No dividend history found for {symbol}[/yellow]")
                 raise typer.Exit(0)
 
+        except typer.Exit:
+            raise
         except Exception as e:
             handle_error(e, symbol)
             raise typer.Exit(1) from None

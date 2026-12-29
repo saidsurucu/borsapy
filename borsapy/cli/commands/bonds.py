@@ -98,6 +98,8 @@ def bonds(
                 console.print("[yellow]Could not fetch bond yields[/yellow]")
                 raise typer.Exit(1)
 
+        except typer.Exit:
+            raise
         except Exception as e:
             handle_error(e)
             raise typer.Exit(1) from None

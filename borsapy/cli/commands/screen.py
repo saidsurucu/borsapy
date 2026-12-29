@@ -34,7 +34,7 @@ def screen(
     ] = None,
     sector: Annotated[
         str | None,
-        typer.Option("--sector", "-s", help="Filter by sector (e.g., Bankacılık, Holding, Enerji)"),
+        typer.Option("--sector", "-s", help="Filter by sector (e.g., Bankacılık, Holdingler, Gıda)"),
     ] = None,
     index: Annotated[
         IndexType | None,
@@ -122,7 +122,8 @@ def screen(
 
     SECTORS (--sector):
 
-      Bankacılık, Holding, Enerji, Gıda, İnşaat, Otomotiv, Perakende, Teknoloji, Telekomünikasyon, vb.
+      Bankacılık, Holdingler, Gıda, Otomotiv, Teknoloji, İletişim, GYO, Perakende - Ticaret, ...
+      (full list: borsapy.sectors() in Python)
 
     Examples:
         borsapy screen --template high_dividend
