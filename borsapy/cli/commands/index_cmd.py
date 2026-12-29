@@ -191,6 +191,8 @@ def index(
 
                     output_table(table)
 
+        except typer.Exit:
+            raise
         except Exception as e:
             handle_error(e, symbol if symbol else None)
             raise typer.Exit(1) from None

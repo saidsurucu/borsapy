@@ -1,5 +1,6 @@
 """İş Yatırım provider for real-time prices and financial statements."""
 
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from typing import Any
@@ -10,13 +11,20 @@ from borsapy._providers.base import BaseProvider
 from borsapy.cache import TTL
 from borsapy.exceptions import APIError, DataNotAvailableError, TickerNotFoundError
 
+# .NET's DateTime.MinValue: İş Yatırım's way of saying that a date is not set yet.
+_NO_DATE_MS = -62135596800000
+
 
 def _session_date(timestamp_ms: float) -> datetime:
     """Convert İş Yatırım's epoch milliseconds to the Istanbul calendar day.
 
+    A capital increase that is announced but not scheduled has no date and gives NaT.
+
     Many records before 2015 are stamped 23:00 UTC of the previous day, so reading them
     in the machine's own timezone gives a day too early on a UTC server.
     """
+    if timestamp_ms <= _NO_DATE_MS:
+        return pd.NaT
     stamp = pd.Timestamp(timestamp_ms, unit="ms", tz="Europe/Istanbul")
     return stamp.tz_localize(None).normalize().to_pydatetime()
 
@@ -284,11 +292,7 @@ class IsYatirimProvider(BaseProvider):
         if cached is not None:
             return cached
 
-        try:
-            data = self._fetch_sermaye_data(symbol)
-        except APIError:
-            # Return empty DataFrame if API fails
-            return pd.DataFrame(columns=["Amount", "GrossRate", "NetRate", "TotalDividend"])
+        data = self._fetch_sermaye_data(symbol)
 
         # Parse dividends from response
         df = self._parse_dividends(data)
@@ -367,6 +371,7 @@ class IsYatirimProvider(BaseProvider):
 
         Returns:
             DataFrame with columns: Date, Capital, RightsIssue, BonusFromCapital, BonusFromDividend.
+            An increase whose date is not set yet has NaT as its Date.
         """
         symbol = symbol.upper().replace(".IS", "").replace(".E", "")
 
@@ -375,11 +380,7 @@ class IsYatirimProvider(BaseProvider):
         if cached is not None:
             return cached
 
-        try:
-            data = self._fetch_sermaye_data(symbol)
-        except APIError:
-            # Return empty DataFrame if API fails
-            return pd.DataFrame(columns=["Capital", "RightsIssue", "BonusFromCapital", "BonusFromDividend"])
+        data = self._fetch_sermaye_data(symbol)
 
         # Parse capital increases from response
         df = self._parse_capital_increases(data)
@@ -453,7 +454,7 @@ class IsYatirimProvider(BaseProvider):
         try:
             update_time = datetime.fromisoformat(update_str.replace("+03", "+03:00"))
         except (ValueError, AttributeError):
-            update_time = datetime.now()
+            update_time = None  # the current time would pass off an old price as live
 
         return {
             "symbol": data.get("symbol", ""),
@@ -497,17 +498,23 @@ class IsYatirimProvider(BaseProvider):
                     "all" for maximum available (~15 annual, ~40 quarterly).
 
         Returns:
-            DataFrame with financial data.
+            DataFrame with one row per item, in the order of the statement. A name that
+            occurs more than once carries its section: "  Finansal Borçlar (Kısa Vadeli
+            Yükümlülükler)" and "  Finansal Borçlar (Uzun Vadeli Yükümlülükler)".
 
         Raises:
             ValueError: If last_n is invalid (0, negative, or unsupported string).
+            APIError: If any of the requested periods could not be fetched.
         """
         symbol = symbol.upper().replace(".IS", "").replace(".E", "")
 
         # Resolve count
         count = self._resolve_last_n(last_n, quarterly)
 
-        cache_key = f"isyatirim:financial:{symbol}:{statement_type}:{quarterly}:{count}"
+        cache_key = (
+            f"isyatirim:financial:{symbol}:{statement_type}:{quarterly}:{count}"
+            f":{financial_group or 'auto'}"
+        )
         cached = self._cache_get(cache_key)
         if cached is not None:
             return cached
@@ -539,18 +546,17 @@ class IsYatirimProvider(BaseProvider):
             # we filter by itemCode prefix in _parse_financial_response)
             dfs = []
             for batch_periods in batches:
-                try:
-                    df = self._fetch_financial_table(
-                        symbol=symbol,
-                        financial_group=group,
-                        periods=batch_periods,
-                        quarterly=quarterly,
-                        statement_type=statement_type,
-                    )
-                    if not df.empty:
-                        dfs.append(df)
-                except Exception:
-                    continue
+                # A failed batch raises: without it the result would lack years
+                # that the company did report.
+                df = self._fetch_financial_table(
+                    symbol=symbol,
+                    financial_group=group,
+                    periods=batch_periods,
+                    quarterly=quarterly,
+                    statement_type=statement_type,
+                )
+                if not df.empty:
+                    dfs.append(df)
             return dfs
 
         all_dfs = _fetch_all(financial_group)
@@ -566,12 +572,7 @@ class IsYatirimProvider(BaseProvider):
         if not all_dfs:
             raise DataNotAvailableError(f"No financial data available for {symbol}")
 
-        # Merge batches horizontally (same rows, different period columns)
-        result = all_dfs[0]
-        for extra_df in all_dfs[1:]:
-            new_cols = [c for c in extra_df.columns if c not in result.columns]
-            if new_cols:
-                result = result.join(extra_df[new_cols], how="outer")
+        result = self._merge_batches(all_dfs)
 
         # Sort columns: most recent first
         result = result[sorted(result.columns, key=self._period_sort_key, reverse=True)]
@@ -579,6 +580,51 @@ class IsYatirimProvider(BaseProvider):
         self._cache_set(cache_key, result, TTL.FINANCIAL_STATEMENTS)
 
         return result
+
+    @classmethod
+    def _merge_batches(cls, batches: list[pd.DataFrame]) -> pd.DataFrame:
+        """Put the periods of all batches side by side, one row per item code.
+
+        Names repeat ("Finansal Borçlar" is both the short- and the long-term debt), so
+        joining on them pairs every short-term row with every long-term one. The older
+        years also list fewer items than the recent ones.
+        """
+        names: dict[str, str] = {}
+        columns: dict[str, pd.Series] = {}
+        for df in batches:
+            codes = df.attrs.get("item_codes", list(df.index))
+            names.update(zip(codes, df.index, strict=True))
+            for column in df.columns:
+                columns.setdefault(column, df[column].set_axis(codes))
+        # The codes sort in the order of the statement.
+        result = pd.DataFrame(columns).sort_index()
+        labels = cls._label_items({code: names[code] for code in result.index})
+        result.index = pd.Index([labels[code] for code in result.index], name="Item")
+        return result
+
+    @staticmethod
+    def _label_items(names: dict[str, str]) -> dict[str, str]:
+        """Item code -> name, with repeated names told apart by their section."""
+
+        def indent(name: str) -> int:
+            return len(name) - len(name.lstrip())
+
+        repeated = Counter(name.rstrip() for name in names.values())
+        top = min((indent(name) for name in names.values()), default=0)
+        section = ""
+        labels = {}
+        for code, name in names.items():
+            is_section = indent(name) == top
+            if is_section:
+                section = name.strip()
+            if repeated[name.rstrip()] > 1 and section and not is_section:
+                name = f"{name.rstrip()} ({section})"
+            labels[code] = name
+        clashes = Counter(label.rstrip() for label in labels.values())
+        return {
+            code: f"{label.rstrip()} [{code}]" if clashes[label.rstrip()] > 1 else label
+            for code, label in labels.items()
+        }
 
     @staticmethod
     def _resolve_last_n(last_n: int | str | None, quarterly: bool) -> int:
@@ -770,6 +816,8 @@ class IsYatirimProvider(BaseProvider):
         df = pd.DataFrame(records)
         if not df.empty and "Item" in df.columns:
             df.set_index("Item", inplace=True)
+            if all(item.get("itemCode") for item in items):
+                df.attrs["item_codes"] = [item["itemCode"] for item in items]
 
         return df
 
@@ -856,14 +904,7 @@ class IsYatirimProvider(BaseProvider):
         if cached is not None:
             return cached
 
-        try:
-            data = self._fetch_sermaye_data(symbol)
-        except APIError:
-            return {
-                "recommendation": None,
-                "target_price": None,
-                "upside_potential": None,
-            }
+        data = self._fetch_sermaye_data(symbol)
 
         # Parse recommendations from sermaye response
         items = self._parse_sermaye_response(data)

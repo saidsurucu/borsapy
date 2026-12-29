@@ -12,6 +12,7 @@ from borsapy._providers.bist_prices import (
 )
 from borsapy._providers.canlidoviz import get_canlidoviz_provider
 from borsapy._providers.dovizcom import get_dovizcom_provider
+from borsapy.exceptions import APIError, DataNotAvailableError
 from borsapy.technical import TechnicalMixin
 from borsapy.twitter import TwitterMixin, _build_fx_query
 
@@ -386,7 +387,7 @@ class FX(TechnicalMixin, TwitterMixin):
                     end=end_dt,
                     institution=institution,
                 )
-            except Exception:
+            except (APIError, DataNotAvailableError):
                 # Fall back to dovizcom if canlidoviz doesn't support this bank
                 pass
 

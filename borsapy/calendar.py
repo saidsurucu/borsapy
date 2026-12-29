@@ -5,6 +5,7 @@ from datetime import datetime, timedelta
 import pandas as pd
 
 from borsapy._providers.dovizcom_calendar import get_calendar_provider
+from borsapy.exceptions import InvalidPeriodError
 
 
 class EconomicCalendar:
@@ -57,12 +58,16 @@ class EconomicCalendar:
             DataFrame with columns: Date, Time, Country, Importance, Event,
                                     Actual, Forecast, Previous, Period.
 
+        Raises:
+            DataNotAvailableError: No part of the window is published. The source
+                carries the current month only.
+
         Examples:
             >>> cal = EconomicCalendar()
             >>> cal.events(period="1w")  # Next 7 days
             >>> cal.events(country="TR", importance="high")  # High importance TR events
             >>> cal.events(country=["TR", "US", "EU"])  # Multiple countries
-            >>> cal.events(start="2024-01-01", end="2024-01-31")  # Date range
+            >>> cal.events(start="2026-12-01", end="2026-12-15")  # Within this month
         """
         # Parse dates
         start_dt = self._parse_date(start) if start else None
@@ -74,8 +79,11 @@ class EconomicCalendar:
 
         # If no end, calculate from period
         if end_dt is None:
-            days = {"1d": 1, "1w": 7, "2w": 14, "1mo": 30}.get(period, 7)
-            end_dt = start_dt + timedelta(days=days)
+            days = {"1d": 1, "1w": 7, "2w": 14, "1mo": 30, "1ay": 30}
+            if period not in days:
+                raise InvalidPeriodError(period, ["1d", "1w", "2w", "1mo"])
+            # The end date is part of the window, so "1d" is today alone.
+            end_dt = start_dt + timedelta(days=days[period] - 1)
 
         # Parse country parameter
         countries = self._parse_countries(country)

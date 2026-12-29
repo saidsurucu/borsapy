@@ -1,9 +1,11 @@
 """Tests for Ticker price adjustment helpers."""
 
+from unittest.mock import MagicMock
+
 import pandas as pd
 import pytest
 
-from borsapy.ticker import _compute_adj_close
+from borsapy.ticker import Ticker, _compute_adj_close
 
 
 class TestComputeAdjClose:
@@ -120,3 +122,12 @@ class TestComputeAdjClose:
         result = _compute_adj_close(close, divs)
         result.iloc[0] = 999.0
         assert close.iloc[0] == 100.0
+
+
+def test_index_does_not_ask_for_a_company_page():
+    ticker = Ticker("XGIDA")
+    ticker._isyatirim = MagicMock()
+    assert ticker._company_metrics() == {}
+    assert ticker.dividends.empty
+    assert ticker.splits.empty
+    assert not ticker._isyatirim.mock_calls

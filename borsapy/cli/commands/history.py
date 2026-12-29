@@ -102,4 +102,4 @@ def history(
         output_csv(df)
     else:
         output_table(create_history_table(df, symbol))
-        console.print(f"\n[dim]Showing last 10 of {len(df)} rows. Use --output csv for full data.[/dim]")
+        console.print(f"\n[dim]Showing last {min(10, len(df))} of {len(df)} rows. Use --output csv for full data.[/dim]")

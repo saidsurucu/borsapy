@@ -1,13 +1,14 @@
 """BtcTurk provider for cryptocurrency data."""
 
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Any
 
 import pandas as pd
 
 from borsapy._providers.base import BaseProvider
+from borsapy._providers.periods import period_start
 from borsapy.cache import TTL
-from borsapy.exceptions import APIError, DataNotAvailableError
+from borsapy.exceptions import APIError, DataNotAvailableError, InvalidIntervalError
 
 
 class BtcTurkProvider(BaseProvider):
@@ -110,14 +111,15 @@ class BtcTurkProvider(BaseProvider):
             DataFrame with OHLCV data.
         """
         pair = pair.upper()
+        if interval not in self.RESOLUTION_MAP:
+            raise InvalidIntervalError(interval)
 
         # Calculate time range
         end_dt = end or datetime.now()
         if start:
             start_dt = start
         else:
-            days = {"1d": 1, "5d": 5, "1mo": 30, "3mo": 90, "6mo": 180, "1y": 365}.get(period, 30)
-            start_dt = end_dt - timedelta(days=days)
+            start_dt = period_start(period, end_dt)
 
         from_ts = int(start_dt.timestamp())
         to_ts = int(end_dt.timestamp())
@@ -129,7 +131,7 @@ class BtcTurkProvider(BaseProvider):
 
         try:
             # Get resolution in minutes
-            resolution = self.RESOLUTION_MAP.get(interval, 1440)
+            resolution = self.RESOLUTION_MAP[interval]
 
             url = f"{self.GRAPH_API_URL}/v1/klines/history"
             params = {

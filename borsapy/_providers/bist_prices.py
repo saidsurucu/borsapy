@@ -21,6 +21,12 @@ import numpy as np
 import pandas as pd
 
 from borsapy._providers.isyatirim import get_isyatirim_provider
+from borsapy._providers.periods import (
+    PERIOD_ALIASES,
+    PERIOD_OFFSETS,
+    PERIOD_SESSIONS,
+    PERIODS,
+)
 from borsapy.exceptions import (
     APIError,
     DataNotAvailableError,
@@ -38,19 +44,6 @@ COLUMNS = [*OHLC, "Volume"]
 # Yahoo's own limits, in days back from now.
 INTRADAY_LIMIT_DAYS = {"1m": 7, "5m": 59, "15m": 59, "30m": 59, "1h": 729, "4h": 729}
 RESAMPLE_RULES = {"1wk": "W-MON", "1w": "W-MON", "1mo": "MS"}
-PERIOD_OFFSETS = {
-    "1mo": pd.DateOffset(months=1),
-    "3mo": pd.DateOffset(months=3),
-    "6mo": pd.DateOffset(months=6),
-    "1y": pd.DateOffset(years=1),
-    "2y": pd.DateOffset(years=2),
-    "5y": pd.DateOffset(years=5),
-    "10y": pd.DateOffset(years=10),
-}
-PERIOD_SESSIONS = {"1d": 1, "5d": 5}
-PERIODS = {*PERIOD_SESSIONS, *PERIOD_OFFSETS, "ytd", "max"}
-# The Turkish codes from earlier versions.
-PERIOD_ALIASES = {"1g": "1d", "5g": "5d", "1ay": "1mo", "3ay": "3mo", "6ay": "6mo"}
 
 # Extra days fetched before the requested window, so that its first rows are checked too.
 _PADDING = pd.Timedelta(days=30)
@@ -266,8 +259,10 @@ class BistPriceProvider:
     def get_quote(self, symbol: str) -> dict[str, Any]:
         """Get the current quote of a stock or index from İş Yatırım."""
         raw = self._isyatirim.get_realtime_quote(symbol)
-        updated = pd.Timestamp(raw["update_time"])
-        updated = updated.tz_localize(TZ) if updated.tzinfo is None else updated.tz_convert(TZ)
+        updated = None
+        if raw["update_time"] is not None:
+            updated = pd.Timestamp(raw["update_time"])
+            updated = updated.tz_localize(TZ) if updated.tzinfo is None else updated.tz_convert(TZ)
         return {
             "symbol": raw["symbol"],
             "exchange": "BIST",
@@ -284,8 +279,8 @@ class BistPriceProvider:
             "amount": raw["volume"],  # TL
             "bid": raw["bid"] or None,
             "ask": raw["ask"] or None,
-            "update_time": updated.to_pydatetime(),
-            "timestamp": int(updated.timestamp()),
+            "update_time": updated.to_pydatetime() if updated is not None else None,
+            "timestamp": int(updated.timestamp()) if updated is not None else None,
         }
 
     def get_history(
@@ -338,9 +333,10 @@ class BistPriceProvider:
         df = self._add_latest_session(traded, symbol)
 
         try:
-            # The endpoint's last point is an intraday price, so leave the last session out.
             closes = self._isyatirim.get_closes(symbol, df.index[0], df.index[-1], df.index)
-            closes = closes[closes.index < df.index[-1]]
+            # Today's point is an intraday price. Yesterday's is needed: until the opening
+            # Yahoo has no close for it, and the quote has already been reset.
+            closes = closes[closes.index < pd.Timestamp.now(TZ).normalize()]
         except Exception as e:
             logger.warning("Could not check %s prices against İş Yatırım: %s", symbol, e)
         else:
@@ -398,7 +394,7 @@ class BistPriceProvider:
         except Exception as e:
             logger.warning("Could not get the latest %s session: %s", symbol, e)
             return df
-        if not (quote["volume"] and quote["open"]):
+        if not (quote["volume"] and quote["open"] and quote["update_time"]):
             return df
         day = pd.Timestamp(quote["update_time"]).normalize()
         if len(df):
@@ -417,7 +413,7 @@ class BistPriceProvider:
 
     def _capital_dates(self, symbol: str) -> list[pd.Timestamp]:
         increases = self._isyatirim.get_capital_increases(symbol)
-        return [pd.Timestamp(date).tz_localize(TZ) for date in increases.index]
+        return [pd.Timestamp(date).tz_localize(TZ) for date in increases.index.dropna()]
 
     def _after_last_gap(
         self, df: pd.DataFrame, symbol: str, sessions: pd.DatetimeIndex

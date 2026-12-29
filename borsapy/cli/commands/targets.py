@@ -184,6 +184,8 @@ def targets(
                     )
                 )
 
+        except typer.Exit:
+            raise
         except Exception as e:
             handle_error(e, symbol)
             raise typer.Exit(1) from None

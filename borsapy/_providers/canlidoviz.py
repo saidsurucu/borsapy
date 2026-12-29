@@ -1,13 +1,14 @@
 """Canlidoviz.com provider for forex data - token-free alternative to doviz.com."""
 
 import re
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Any
 
 import pandas as pd
 from bs4 import BeautifulSoup
 
 from borsapy._providers.base import BaseProvider
+from borsapy._providers.periods import period_start
 from borsapy.cache import TTL
 from borsapy.exceptions import APIError, DataNotAvailableError
 
@@ -458,7 +459,7 @@ class CanlidovizProvider(BaseProvider):
 
         Args:
             asset: Currency code (USD, EUR) or metal (gram-altin).
-            period: Period (1d, 5d, 1mo, 3mo, 6mo, 1y, 2y, 5y).
+            period: Period (1d, 5d, 1mo, 3mo, 6mo, 1y, 2y, 5y, 10y, ytd, max).
             start: Start date. Overrides period if provided.
             end: End date. Defaults to now.
             institution: Optional bank slug for bank-specific history.
@@ -483,18 +484,7 @@ class CanlidovizProvider(BaseProvider):
         if start:
             start_dt = start
         else:
-            days = {
-                "1d": 1,
-                "5d": 5,
-                "1mo": 30,
-                "3mo": 90,
-                "6mo": 180,
-                "1y": 365,
-                "2y": 730,
-                "5y": 1825,
-                "max": 3650,
-            }.get(period, 30)
-            start_dt = end_dt - timedelta(days=days)
+            start_dt = period_start(period, end_dt)
 
         cache_key = f"canlidoviz:history:{asset}:{institution}:{start_dt.date()}:{end_dt.date()}"
         cached = self._cache_get(cache_key)

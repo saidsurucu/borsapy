@@ -150,6 +150,8 @@ def inflation(
             tufe = inf.latest("tufe")
             ufe = inf.latest("ufe")
 
+        except typer.Exit:
+            raise
         except Exception as e:
             handle_error(e)
             raise typer.Exit(1) from None

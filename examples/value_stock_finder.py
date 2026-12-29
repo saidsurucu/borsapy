@@ -75,7 +75,10 @@ def analyze_value_metrics(symbol: str) -> dict | None:
                 for idx in balance_sheet.index:
                     idx_lower = str(idx).lower()
                     if 'finansal borç' in idx_lower or 'financial debt' in idx_lower:
-                        total_debt = _finite_number(balance_sheet.loc[idx].iloc[0])
+                        # Kısa ve uzun vadeli borç ayrı satırlarda
+                        debt = _finite_number(balance_sheet.loc[idx].iloc[0])
+                        if debt is not None:
+                            total_debt = (total_debt or 0) + debt
                     if 'özkaynaklar' in idx_lower or 'equity' in idx_lower:
                         if 'ana ortaklık' in idx_lower or 'parent' in idx_lower:
                             total_equity = _finite_number(balance_sheet.loc[idx].iloc[0])

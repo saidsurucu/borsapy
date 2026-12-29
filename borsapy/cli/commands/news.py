@@ -47,6 +47,8 @@ def news(
             # Limit results
             news_df = news_df.head(limit)
 
+        except typer.Exit:
+            raise
         except Exception as e:
             handle_error(e, symbol)
             raise typer.Exit(1) from None

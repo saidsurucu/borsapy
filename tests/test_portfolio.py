@@ -735,7 +735,7 @@ class TestIntegration:
     def test_portfolio_history_live(self):
         """Test portfolio history with live data."""
         p = Portfolio()
-        p.add("THYAO", shares=100, cost=280.0)
+        p.add("THYAO", shares=100, cost=280.0, purchase_date="2024-01-15")
         hist = p.history(period="1mo")
         assert not hist.empty
         assert "Value" in hist.columns
@@ -744,8 +744,8 @@ class TestIntegration:
     def test_risk_metrics_live(self):
         """Test risk metrics calculation."""
         p = Portfolio()
-        p.add("THYAO", shares=100, cost=280.0)
-        p.add("GARAN", shares=200, cost=50.0)
+        p.add("THYAO", shares=100, cost=280.0, purchase_date="2024-01-15")
+        p.add("GARAN", shares=200, cost=50.0, purchase_date="2024-01-15")
         metrics = p.risk_metrics(period="3mo")
         assert "sharpe_ratio" in metrics
         assert "beta" in metrics

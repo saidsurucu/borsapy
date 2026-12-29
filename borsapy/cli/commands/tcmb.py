@@ -97,7 +97,7 @@ def tcmb(
 
                     if len(df) > 20:
                         console.print(
-                            f"[dim]Showing last 20 of {len(df)} entries. "
+                            f"[dim]Showing last {min(20, len(df))} of {len(df)} entries. "
                             "Use -o csv for full history.[/dim]"
                         )
                 return
@@ -141,6 +141,8 @@ def tcmb(
             overnight = tcmb_obj.overnight
             late_liq = tcmb_obj.late_liquidity
 
+        except typer.Exit:
+            raise
         except Exception as e:
             handle_error(e)
             raise typer.Exit(1) from None

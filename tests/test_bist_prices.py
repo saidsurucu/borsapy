@@ -205,6 +205,22 @@ class TestStockHistory:
         )
         assert df.iloc[-1].tolist() == [100.0, 102.0, 99.5, 101.0, 777.0]
 
+    def test_last_session_after_the_quote_was_reset(self, monkeypatch):
+        """In the morning Yahoo has no close and the quote no volume, high or low."""
+        yahoo = bars(np.full(30, 100.0))
+        closes = yahoo["Close"].copy()
+        closes.iloc[-1] = 101.0
+        yahoo.iloc[-1, yahoo.columns.get_loc("Close")] = np.nan
+        quote = {
+            "last": 101.0, "open": 100.0, "high": None, "low": None, "quantity": 0, "volume": 0,
+            "update_time": (yahoo.index[-1] + pd.Timedelta(hours=18)).to_pydatetime(),
+        }  # fmt: skip
+        df = provider(monkeypatch, yahoo, FakeIsYatirim(closes, quote)).get_history(
+            "THYAO", start=yahoo.index[0]
+        )
+        assert df.index[-1] == yahoo.index[-1]
+        assert df["Close"].iloc[-1] == 101.0
+
     def test_quote_before_the_opening_adds_no_session(self, monkeypatch):
         yahoo = bars(np.full(30, 100.0))
         quote = {

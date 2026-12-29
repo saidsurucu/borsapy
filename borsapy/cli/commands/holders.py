@@ -63,8 +63,7 @@ def holders(
                 table.add_column("Holder", style="bold")
                 table.add_column("Percentage", justify="right")
 
-                for i, (_, row) in enumerate(df.head(limit).iterrows(), 1):
-                    holder = row.get("holder_name", row.get("Holder", "-"))
+                for i, (holder, row) in enumerate(df.head(limit).iterrows(), 1):
                     pct = row.get("Percentage", row.get("percentage"))
                     pct_str = f"{format_number(pct)}%" if pct else "-"
 
@@ -82,6 +81,8 @@ def holders(
                         f"\n[dim]Total disclosed: {format_number(total)}%[/dim]"
                     )
 
+        except typer.Exit:
+            raise
         except Exception as e:
             handle_error(e, symbol)
             raise typer.Exit(1) from None

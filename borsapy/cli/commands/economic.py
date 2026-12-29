@@ -2,6 +2,7 @@
 Economic command - Economic calendar.
 """
 
+from datetime import datetime, timedelta
 from typing import Annotated
 
 import typer
@@ -19,7 +20,7 @@ from borsapy.cli.utils import console, handle_error
 def economic(
     period: Annotated[
         str,
-        typer.Option("--period", "-p", help="Time period (today, 1d, 1w, 1mo)"),
+        typer.Option("--period", "-p", help="Time period (today, tomorrow, 1d, 1w, 2w, 1mo)"),
     ] = "1w",
     country: Annotated[
         str | None,
@@ -50,7 +51,6 @@ def economic(
     # Map period aliases
     period_map = {
         "today": "1d",
-        "tomorrow": "1d",
         "week": "1w",
         "month": "1mo",
     }
@@ -61,7 +61,11 @@ def economic(
             cal = bp.EconomicCalendar()
 
             # Get events with filters
-            events = cal.events(period=period, country=country, importance=importance)
+            window = {"period": period}
+            if period.lower() == "tomorrow":
+                tomorrow = datetime.now() + timedelta(days=1)
+                window = {"start": tomorrow, "end": tomorrow}
+            events = cal.events(**window, country=country, importance=importance)
 
             if events is None or (hasattr(events, "empty") and events.empty):
                 console.print("[yellow]No events found[/yellow]")

@@ -12,6 +12,7 @@ from bs4 import BeautifulSoup
 
 from borsapy._providers.base import BaseProvider
 from borsapy.cache import TTL
+from borsapy.exceptions import DataNotAvailableError
 
 # TCMB interest rate page URLs
 TCMB_URLS = {
@@ -64,7 +65,7 @@ class TCMBRatesProvider(BaseProvider):
     def _fetch_and_parse_table(self, url: str) -> list[dict]:
         """Fetch URL and parse HTML table.
 
-        Returns list of dicts with date, borrowing, lending columns.
+        Returns list of dicts with date, borrowing, lending columns, newest first.
         """
         cache_key = f"tcmb_rates:{url}"
         cached = self._cache_get(cache_key)
@@ -77,12 +78,7 @@ class TCMBRatesProvider(BaseProvider):
 
         # Find the main data table
         table = soup.find("table")
-        if not table:
-            return []
-
-        rows = table.find_all("tr")
-        if not rows:
-            return []
+        rows = table.find_all("tr") if table else []
 
         results = []
         for row in rows[1:]:  # Skip header row
@@ -101,6 +97,11 @@ class TCMBRatesProvider(BaseProvider):
                     "lending": lending,
                 })
 
+        if not results:
+            raise DataNotAvailableError(f"No interest rate table on {url}")
+        # The page has listed the rates in both directions; callers take the first as current.
+        results.sort(key=lambda row: row["date"], reverse=True)
+
         # Cache for 5 minutes
         self._cache_set(cache_key, results, TTL.FX_RATES)
         return results
@@ -115,9 +116,6 @@ class TCMBRatesProvider(BaseProvider):
             {"date": datetime(2025, 12, 12), "lending": 38.0}
         """
         data = self._fetch_and_parse_table(TCMB_URLS["policy"])
-        if not data:
-            return {"date": None, "lending": None}
-
         # Most recent rate is first row
         latest = data[0]
         return {
@@ -135,9 +133,6 @@ class TCMBRatesProvider(BaseProvider):
             {"date": datetime(2025, 12, 12), "borrowing": 36.5, "lending": 41.0}
         """
         data = self._fetch_and_parse_table(TCMB_URLS["overnight"])
-        if not data:
-            return {"date": None, "borrowing": None, "lending": None}
-
         latest = data[0]
         return {
             "date": latest["date"],
@@ -155,9 +150,6 @@ class TCMBRatesProvider(BaseProvider):
             {"date": datetime(2025, 12, 12), "borrowing": 0.0, "lending": 44.0}
         """
         data = self._fetch_and_parse_table(TCMB_URLS["late_liquidity"])
-        if not data:
-            return {"date": None, "borrowing": None, "lending": None}
-
         latest = data[0]
         return {
             "date": latest["date"],

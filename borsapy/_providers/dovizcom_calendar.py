@@ -1,14 +1,15 @@
 """Doviz.com Economic Calendar provider for borsapy."""
 
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
+import pandas as pd
 from bs4 import BeautifulSoup
 
 from borsapy._providers.base import BaseProvider
 from borsapy.cache import TTL
-from borsapy.exceptions import APIError
+from borsapy.exceptions import APIError, DataNotAvailableError
 
 
 class DovizcomCalendarProvider(BaseProvider):
@@ -21,13 +22,15 @@ class DovizcomCalendarProvider(BaseProvider):
     BASE_URL = "https://www.doviz.com/calendar/getCalendarEvents"
     BEARER_TOKEN = "d00c1214cbca6a7a1b4728a8cc78cd69ba99e0d2ddb6d0687d2ed34f6a547b48"
 
+    IMPORTANCE_LEVELS = ("low", "mid", "high")
+
     # Country code mapping
     COUNTRY_MAP = {
         "TR": "Türkiye",
         "US": "ABD",
         "EU": "Euro Bölgesi",
         "DE": "Almanya",
-        "GB": "Birleşik Krallık",
+        "GB": "İngiltere",
         "JP": "Japonya",
         "CN": "Çin",
         "FR": "Fransa",
@@ -100,78 +103,51 @@ class DovizcomCalendarProvider(BaseProvider):
     ) -> list[dict[str, Any]]:
         """Parse HTML content and extract economic events."""
         soup = BeautifulSoup(html_content, "html.parser")
-        events = []
-        current_date = None
+        events: dict[tuple, dict[str, Any]] = {}
 
-        # Find content containers
-        content_divs = soup.find_all(
-            "div", id=lambda x: x and "calendar-content-" in x
+        # Four panes: today, tomorrow, this week, this month. They overlap, so an event
+        # is kept once.
+        for pane in soup.find_all("div", id=re.compile(r"^calendar-content-\d+$")):
+            # A pane is a flat run of heading, table, heading, table...: the date of a
+            # row is the heading that most recently preceded it.
+            current_date = None
+            for block in pane.find_all("div", recursive=False):
+                if "text-bold" in (block.get("class") or []):
+                    current_date = self._parse_turkish_date(block.get_text(strip=True))
+                    continue
+                if current_date is None:
+                    continue
+                for row in block.find_all("tr"):
+                    event = self._parse_row(row, current_date, country_code)
+                    if event:
+                        events[(event["date"], event["time"], event["event"])] = event
+
+        return list(events.values())
+
+    def _parse_row(
+        self, row: Any, event_date: datetime, country_code: str
+    ) -> dict[str, Any] | None:
+        """Read one table row; header rows have no <td> and give None."""
+        cells = [" ".join(td.get_text(" ", strip=True).split()) for td in row.find_all("td")]
+        if len(cells) < 7 or not cells[3]:
+            return None
+        marker = row.find("span", class_="importance")
+        importance = next(
+            (c for c in (marker.get("class") if marker else []) if c in self.IMPORTANCE_LEVELS),
+            "low",
         )
-
-        for content_div in content_divs:
-            # Find date header
-            date_header = content_div.find(
-                "div", class_="text-center mt-8 mb-8 text-bold"
-            )
-            if date_header:
-                date_text = date_header.get_text(strip=True)
-                current_date = self._parse_turkish_date(date_text)
-
-            # Find event rows
-            rows = content_div.find_all("tr")
-
-            for row in rows:
-                cells = row.find_all("td")
-                if len(cells) >= 7:
-                    try:
-                        time_cell = cells[0]
-                        importance_cell = cells[2]
-                        event_cell = cells[3]
-                        actual_cell = cells[4]
-                        expected_cell = cells[5]
-                        previous_cell = cells[6]
-
-                        # Parse data
-                        event_time = self._parse_time(time_cell.get_text(strip=True))
-                        event_name = event_cell.get_text(strip=True)
-
-                        # Parse importance
-                        importance = "low"
-                        importance_span = importance_cell.find(
-                            "span", class_=lambda x: x and "importance" in str(x)
-                        )
-                        if importance_span:
-                            classes = importance_span.get("class", [])
-                            for cls in classes:
-                                if cls in ["low", "mid", "high"]:
-                                    importance = cls
-                                    break
-
-                        actual = actual_cell.get_text(strip=True) or None
-                        expected = expected_cell.get_text(strip=True) or None
-                        previous = previous_cell.get_text(strip=True) or None
-
-                        if event_name and current_date:
-                            events.append(
-                                {
-                                    "date": current_date,
-                                    "time": event_time,
-                                    "country_code": country_code,
-                                    "country": self.COUNTRY_MAP.get(
-                                        country_code, country_code
-                                    ),
-                                    "event": event_name,
-                                    "importance": importance,
-                                    "period": self._extract_period(event_name),
-                                    "actual": actual,
-                                    "forecast": expected,
-                                    "previous": previous,
-                                }
-                            )
-                    except Exception:
-                        continue
-
-        return events
+        return {
+            "date": event_date,
+            "time": self._parse_time(cells[0]),
+            "country_code": country_code,
+            "country": self.COUNTRY_MAP.get(country_code, country_code),
+            "event": cells[3],
+            "importance": importance,
+            "period": self._extract_period(cells[3]),
+            "actual": cells[4] or None,
+            "forecast": cells[5] or None,
+            "previous": cells[6] or None,
+        }
 
     def get_economic_calendar(
         self,
@@ -185,70 +161,43 @@ class DovizcomCalendarProvider(BaseProvider):
 
         Args:
             start: Start date. Defaults to today.
-            end: End date. Defaults to start + 7 days.
+            end: End date. Defaults to 7 days including start.
             countries: List of country codes (TR, US, EU, etc.). Defaults to ['TR', 'US'].
             importance: Filter by importance level ('low', 'mid', 'high').
 
         Returns:
             List of economic events with date, time, country, event, importance, etc.
-        """
-        from datetime import timedelta
 
+        Raises:
+            DataNotAvailableError: The window lies outside the published month.
+        """
         # Defaults
         if start is None:
             start = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
         if end is None:
-            end = start + timedelta(days=7)
+            end = start + timedelta(days=6)
         if countries is None:
             countries = ["TR", "US"]
+        unknown = [c for c in countries if c not in self.COUNTRY_MAP]
+        if unknown:
+            raise ValueError(
+                f"Unsupported country: {', '.join(unknown)}. "
+                f"Supported: {', '.join(self.COUNTRY_MAP)}"
+            )
+        if importance is not None:
+            importance = {"medium": "mid"}.get(importance.lower(), importance.lower())
+            if importance not in self.IMPORTANCE_LEVELS:
+                raise ValueError("importance must be 'low', 'mid' (or 'medium') or 'high'")
 
-        # Build cache key
-        cache_key = f"dovizcom:calendar:{start.date()}:{end.date()}:{','.join(countries)}:{importance or 'all'}"
-        cached = self._cache_get(cache_key)
-        if cached is not None:
-            return cached
+        published = [event for code in countries for event in self._published_events(code)]
+        self._check_coverage(start, end, published)
 
-        all_events = []
-
-        for country_code in countries:
-            try:
-                # Build params
-                importance_param = "3,2,1"  # 3=high, 2=mid, 1=low
-                if importance == "high":
-                    importance_param = "3"
-                elif importance == "mid":
-                    importance_param = "3,2"
-
-                params = {
-                    "country": country_code,
-                    "importance": importance_param,
-                }
-
-                response = self._get(
-                    self.BASE_URL,
-                    params=params,
-                    headers=self._get_auth_headers(),
-                )
-
-                data = response.json()
-
-                if "calendarHTML" not in data:
-                    continue
-
-                # Parse HTML
-                events = self._parse_html(data["calendarHTML"], country_code)
-
-                # Filter by date range
-                for event in events:
-                    event_date = event["date"]
-                    if start.date() <= event_date.date() <= end.date():
-                        # Filter by importance if specified
-                        if importance and event["importance"] != importance:
-                            continue
-                        all_events.append(event)
-
-            except Exception as e:
-                raise APIError(f"Failed to fetch calendar for {country_code}: {e}") from e
+        all_events = [
+            event.copy()
+            for event in published
+            if start.date() <= event["date"].date() <= end.date()
+            and (importance is None or event["importance"] == importance)
+        ]
 
         # Sort by date and time
         all_events.sort(
@@ -258,10 +207,46 @@ class DovizcomCalendarProvider(BaseProvider):
             )
         )
 
-        # Cache result
-        self._cache_set(cache_key, all_events, TTL.OHLCV_HISTORY)
-
         return all_events
+
+    def _published_events(self, country_code: str) -> list[dict[str, Any]]:
+        """Everything doviz.com currently lists for a country (the current month)."""
+        cache_key = f"dovizcom:calendar:{country_code}"
+        cached = self._cache_get(cache_key)
+        if cached is not None:
+            return cached
+        try:
+            data = self._get(
+                self.BASE_URL,
+                params={"country": country_code, "importance": "3,2,1"},
+                headers=self._get_auth_headers(),
+            ).json()
+            html = data["calendarHTML"]
+        except Exception as e:
+            raise APIError(f"Failed to fetch calendar for {country_code}: {e}") from e
+        events = self._parse_html(html, country_code)
+        if not events and "<td" in html:
+            raise APIError(
+                f"Could not read the calendar for {country_code}; "
+                "doviz.com's layout may have changed"
+            )
+        self._cache_set(cache_key, events, TTL.OHLCV_HISTORY)
+        return events
+
+    @staticmethod
+    def _check_coverage(
+        start: datetime, end: datetime, published: list[dict[str, Any]]
+    ) -> None:
+        """Raise when no part of the window is published; that is not "no events"."""
+        dates = [event["date"].date() for event in published] + [datetime.now().date()]
+        first = min(dates).replace(day=1)
+        last_month_end = pd.Timestamp(datetime.now()).normalize() + pd.offsets.MonthEnd(0)
+        last = max(max(dates), last_month_end.date())
+        if start.date() > last or end.date() < first:
+            raise DataNotAvailableError(
+                f"doviz.com publishes the calendar for {first} to {last} only; "
+                f"{start.date()} to {end.date()} is not available"
+            )
 
 
 # Singleton instance
