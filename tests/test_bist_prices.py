@@ -313,6 +313,16 @@ def test_quote_maps_lots_and_turnover(monkeypatch):
     assert result["open"] is None
 
 
+@pytest.mark.parametrize(
+    "last, expected", [(0, (333.5, 0, 0)), (340.17, (340.17, 6.67, 2.0))]
+)
+def test_before_the_first_trade_the_last_price_is_the_close(last, expected):
+    """The feed resets `last` to 0 every morning; it read as a 100% fall."""
+    raw = {"symbol": "THYAO", "last": last, "dayClose": 333.5}
+    quote = IsYatirimProvider()._parse_quote(raw)
+    assert (quote["last"], quote["change"], quote["change_percent"]) == expected
+
+
 @pytest.mark.parametrize("period", ["1d", "5d"])
 def test_session_periods_are_served_at_every_intraday_interval(monkeypatch, period):
     """The session window is padded for holidays; the padding must not trip the 1m limit."""

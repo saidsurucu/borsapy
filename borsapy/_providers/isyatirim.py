@@ -442,8 +442,9 @@ class IsYatirimProvider(BaseProvider):
 
     def _parse_quote(self, data: dict[str, Any]) -> dict[str, Any]:
         """Parse OneEndeks response into standardized format."""
-        last = float(data.get("last", 0))
         prev_close = float(data.get("dayClose", 0))
+        # Until the first trade of the day the feed sends 0: the last price is still the close.
+        last = float(data.get("last", 0)) or prev_close
         change = last - prev_close if prev_close else 0
         change_pct = (change / prev_close * 100) if prev_close else 0
 
